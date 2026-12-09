@@ -48,7 +48,7 @@ class TestFactorRegression:
         port = _build(market, factor_panel, 0.0002, betas)
 
         out = factor_regression(port, market, factor_panel)
-        got = {l["factor"]: l["beta"] for l in out["loadings"]}
+        got = {loading["factor"]: loading["beta"] for loading in out["loadings"]}
         for name, expected in betas.items():
             assert got[name] == pytest.approx(expected, abs=0.06)
 
@@ -68,14 +68,17 @@ class TestFactorRegression:
     def test_pure_market_portfolio_has_unit_beta_and_no_tilts(self, market, factor_panel):
         port = market * 1.0 + np.random.default_rng(3).normal(0, 0.0005, len(market))
         out = factor_regression(port, market, factor_panel)
-        got = {l["factor"]: l for l in out["loadings"]}
+        got = {loading["factor"]: loading for loading in out["loadings"]}
         assert got["market"]["beta"] == pytest.approx(1.0, abs=0.02)
         assert not got["size"]["significant"]
         assert not got["value"]["significant"]
 
     def test_style_tilt_is_flagged_significant(self, market, factor_panel):
         port = _build(market, factor_panel, 0.0, {"market": 1.0, "value": 1.5}, noise=0.001)
-        got = {l["factor"]: l for l in factor_regression(port, market, factor_panel)["loadings"]}
+        got = {
+            loading["factor"]: loading
+            for loading in factor_regression(port, market, factor_panel)["loadings"]
+        }
         assert got["value"]["significant"]
         assert got["value"]["beta"] == pytest.approx(1.5, abs=0.06)
 
@@ -88,7 +91,7 @@ class TestFactorRegression:
     def test_reports_every_factor_plus_market(self, market, factor_panel):
         port = _build(market, factor_panel, 0.0, {"market": 1.0})
         out = factor_regression(port, market, factor_panel)
-        assert [l["factor"] for l in out["loadings"]] == [
+        assert [loading["factor"] for loading in out["loadings"]] == [
             "market",
             "size",
             "value",

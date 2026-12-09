@@ -25,6 +25,7 @@ López de Prado (2016), "Building Diversified Portfolios that Outperform Out of
 from __future__ import annotations
 
 import warnings
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -339,12 +340,12 @@ def walk_forward(
         }
 
     oos_index = returns.index[train_window:]
-    strategies = []
+    summaries: list[dict[str, Any]] = []
     for key, data in results.items():
         summary = _summarize(
             data["returns"], periods_per_year, data["turnover"], data["n_rebalances"]
         )
-        strategies.append(
+        summaries.append(
             {
                 "key": key,
                 "label": STRATEGY_LABELS.get(key, key),
@@ -356,14 +357,14 @@ def walk_forward(
     # In-sample versus out-of-sample for the headline optimizer. The gap between
     # these two numbers is the entire argument against trusting the frontier.
     in_sample = _in_sample_sharpe(returns, periods_per_year)
-    oos_lookup = {s["key"]: s["sharpe_ratio"] for s in strategies}
+    oos_lookup = {s["key"]: s["sharpe_ratio"] for s in summaries}
 
-    strategies.sort(key=lambda s: (np.isnan(s["sharpe_ratio"]), -s["sharpe_ratio"]))
+    summaries.sort(key=lambda s: (np.isnan(s["sharpe_ratio"]), -s["sharpe_ratio"]))
 
     return {
         "available": True,
         "dates": [d.strftime("%Y-%m-%d") for d in oos_index],
-        "strategies": strategies,
+        "strategies": summaries,
         "train_window": int(train_window),
         "rebalance_every": int(rebalance_every),
         "oos_days": int(len(oos_index)),
@@ -374,7 +375,7 @@ def walk_forward(
         "equal_weight_wins": bool(
             oos_lookup.get("equal_weight", -np.inf) > oos_lookup.get("max_sharpe", -np.inf)
         ),
-        "best_strategy": strategies[0]["label"] if strategies else None,
+        "best_strategy": summaries[0]["label"] if summaries else None,
     }
 
 
@@ -411,12 +412,12 @@ def select_best_strategy(
         w = cap_weights.iloc[-1].to_numpy(dtype=float)
         total = w.sum()
         w = w / total if total > 0 else np.full(len(tickers), 1.0 / len(tickers))
-        weights = dict(zip(tickers, (float(v) for v in w)))
+        weights = dict(zip(tickers, (float(v) for v in w), strict=False))
     else:
         w = np.clip(np.asarray(_STRATEGIES[key](returns, periods_per_year), dtype=float), 0, None)
         total = w.sum()
         w = w / total if total > 0 else np.full(len(tickers), 1.0 / len(tickers))
-        weights = dict(zip(tickers, (float(v) for v in w)))
+        weights = dict(zip(tickers, (float(v) for v in w), strict=False))
 
     return {
         "key": key,
@@ -448,7 +449,8 @@ def regime_overview(returns: pd.DataFrame, periods_per_year: int = 252) -> dict:
         if in_regime.empty:
             continue
 
-        best_key, best_sharpe = None, -np.inf
+        best_key: str | None = None
+        best_sharpe = -np.inf
         for key, solver in _BASE_STRATEGIES.items():
             try:
                 w = np.clip(np.asarray(solver(returns, periods_per_year), dtype=float), 0, None)
@@ -468,7 +470,9 @@ def regime_overview(returns: pd.DataFrame, periods_per_year: int = 252) -> dict:
                 "level": level,
                 "days": int(len(in_regime)),
                 "best_strategy": best_key,
-                "best_strategy_label": STRATEGY_LABELS.get(best_key, best_key),
+                "best_strategy_label": (
+                    STRATEGY_LABELS[best_key] if best_key in STRATEGY_LABELS else best_key
+                ),
                 "sharpe": round(best_sharpe, 4) if best_key else None,
                 "avg_volatility": round(float(feat_in_regime["volatility"].mean()), 4),
                 "avg_correlation": round(float(feat_in_regime["correlation"].mean()), 4),

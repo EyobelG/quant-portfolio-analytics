@@ -118,6 +118,9 @@ def fit_garch(
         if best is None or result.fun < best.fun:
             best = result
 
+    if best is None or best.x is None:
+        raise RuntimeError("GARCH optimizer produced no result")
+
     omega, alpha, beta = (float(v) for v in best.x)
     persistence = alpha + beta
 

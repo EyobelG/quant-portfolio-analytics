@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import type {
   BrokerAccount,
   BrokerOrder,
@@ -10,6 +10,23 @@ import type {
 const money = (v: number) =>
   v.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
+
+// Optional build-time token. It is baked into the static bundle, so leave it
+// unset on a public site and paste the token into the panel instead.
+const BUILD_TOKEN = (import.meta.env.VITE_BROKER_API_TOKEN ?? "").trim();
+const STORAGE_KEY = "quantfolio.brokerToken";
+
+function readSessionToken(): string {
+  try {
+    return (sessionStorage.getItem(STORAGE_KEY) ?? "").trim();
+  } catch {
+    return "";
+  }
+}
+
+function initialToken(): string {
+  return readSessionToken() || BUILD_TOKEN;
+}
 
 export default function BrokerPanel({
   holdings,
@@ -28,39 +45,97 @@ export default function BrokerPanel({
   const [previewing, setPreviewing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [token, setToken] = useState(initialToken);
+  const [draft, setDraft] = useState("");
+  const [authRejected, setAuthRejected] = useState(false);
+  const [configDetail, setConfigDetail] = useState<string | null>(null);
+
+  const authHeaders = (json: boolean): HeadersInit => {
+    const headers: Record<string, string> = {};
+    if (json) headers["Content-Type"] = "application/json";
+    if (token) headers.Authorization = `Bearer ${token}`;
+    return headers;
+  };
 
   const loadAccount = async () => {
+    if (!token) return;
     try {
-      const res = await fetch(`${apiBase}/api/broker/account`);
+      const res = await fetch(`${apiBase}/api/broker/account`, { headers: authHeaders(false) });
+      if (res.status === 401 || res.status === 403) {
+        setAuthRejected(true);
+        setAccount(null);
+        setConfigured(true);
+        return;
+      }
       if (res.status === 503) {
+        const body = await res.json().catch(() => ({}));
         setConfigured(false);
+        setConfigDetail(typeof body.detail === "string" ? body.detail : null);
         return;
       }
       if (!res.ok) throw new Error(`Request failed (${res.status})`);
       setAccount(await res.json());
       setConfigured(true);
+      setAuthRejected(false);
+      setConfigDetail(null);
     } catch {
-      // A transient Alpaca hiccup shouldn't block the rest of the page — the
+      // A transient Alpaca hiccup should not block the rest of the page. The
       // "Preview rebalance" button surfaces the same error if it recurs.
     }
   };
 
   const loadOrders = async () => {
+    if (!token) return;
     try {
-      const res = await fetch(`${apiBase}/api/broker/orders`);
+      const res = await fetch(`${apiBase}/api/broker/orders`, { headers: authHeaders(false) });
+      if (res.status === 401 || res.status === 403) {
+        setAuthRejected(true);
+        return;
+      }
       if (!res.ok) return;
       const body = await res.json();
       setOrders(body.orders ?? []);
     } catch {
-      // Non-fatal — the history table just stays empty.
+      // Non-fatal. The history table just stays empty.
     }
   };
 
   useEffect(() => {
+    if (!token) return;
     loadAccount();
     loadOrders();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apiBase]);
+  }, [apiBase, token]);
+
+  const unlock = (event: FormEvent) => {
+    event.preventDefault();
+    const next = draft.trim();
+    if (!next) return;
+    try {
+      sessionStorage.setItem(STORAGE_KEY, next);
+    } catch {
+      // Private mode can reject sessionStorage. The in-memory token still works.
+    }
+    setAuthRejected(false);
+    setError(null);
+    setToken(next);
+    setDraft("");
+  };
+
+  const lock = () => {
+    try {
+      sessionStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Ignore. Clearing the in-memory token is enough for this page view.
+    }
+    setToken(BUILD_TOKEN);
+    setAuthRejected(false);
+    setAccount(null);
+    setPreview(null);
+    setResults(null);
+    setOrders([]);
+    setError(null);
+  };
 
   const runPreview = async () => {
     setPreviewing(true);
@@ -70,7 +145,7 @@ export default function BrokerPanel({
     try {
       const res = await fetch(`${apiBase}/api/broker/rebalance/preview`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders(true),
         body: JSON.stringify({
           holdings: holdings.filter((h) => h.ticker.trim() !== ""),
           period,
@@ -93,7 +168,7 @@ export default function BrokerPanel({
     try {
       const res = await fetch(`${apiBase}/api/broker/rebalance/submit`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders(true),
         body: JSON.stringify({
           orders: preview.orders.map((o) => ({
             ticker: o.ticker,
@@ -115,14 +190,42 @@ export default function BrokerPanel({
     }
   };
 
+  if (!token || authRejected) {
+    return (
+      <div className="panel">
+        <h2>Paper Trading (Alpaca)</h2>
+        <p className="panel-sub">
+          Broker routes require a bearer token (<code>BROKER_API_TOKEN</code> on the API). The rest
+          of this page stays available without one. Paste the token to unlock the panel for this
+          browser session. It is kept in session storage and is not written into the page.
+        </p>
+        {authRejected && (
+          <div className="error-box">The server rejected that token. Check that it matches the API.</div>
+        )}
+        <form className="broker-unlock" onSubmit={unlock}>
+          <input
+            type="password"
+            autoComplete="off"
+            placeholder="Broker API token"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            aria-label="Broker API token"
+          />
+          <button className="primary-btn" type="submit" disabled={draft.trim() === ""}>
+            Unlock
+          </button>
+        </form>
+      </div>
+    );
+  }
+
   if (!configured) {
     return (
       <div className="panel">
         <h2>Paper Trading (Alpaca)</h2>
         <p className="panel-sub">
-          Not configured on this server. Set <code>ALPACA_API_KEY</code> and{" "}
-          <code>ALPACA_SECRET_KEY</code> — a paper key pair from the Alpaca dashboard, not a live
-          one — as environment variables on the API service to enable this panel.
+          {configDetail ??
+            "Not configured on this server. Set BROKER_API_TOKEN plus ALPACA_API_KEY and ALPACA_SECRET_KEY (a paper key pair, not a live one) on the API service."}
         </p>
       </div>
     );
@@ -155,6 +258,11 @@ export default function BrokerPanel({
         <button className="primary-btn" onClick={runPreview} disabled={previewing}>
           {previewing ? "Computing rebalance…" : "Preview rebalance"}
         </button>
+        {token !== BUILD_TOKEN && (
+          <button className="ghost-btn" type="button" onClick={lock}>
+            Lock panel
+          </button>
+        )}
         {preview && (
           <button className="ghost-btn" onClick={submit} disabled={submitting}>
             {submitting ? "Sending…" : "Send to Alpaca (paper)"}

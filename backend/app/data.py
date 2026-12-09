@@ -101,14 +101,17 @@ def fetch_meta(ticker: str) -> dict:
     """
     static_sector = sectors.lookup(ticker)
 
-    info = {}
+    info: dict[str, object] = {}
     try:
-        info = yf.Ticker(ticker).info or {}
+        fetched = yf.Ticker(ticker).info or {}
+        if isinstance(fetched, dict):
+            info = fetched
     except Exception:
         info = {}
 
     sector = static_sector or info.get("sector") or info.get("category")
-    if not sector and info.get("quoteType") in {"ETF", "MUTUALFUND", "INDEX"}:
+    quote_type = info.get("quoteType")
+    if not sector and isinstance(quote_type, str) and quote_type in {"ETF", "MUTUALFUND", "INDEX"}:
         sector = "Fund / Index"
 
     return {

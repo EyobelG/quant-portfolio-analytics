@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass
 
 from alpaca.trading.client import TradingClient
 from alpaca.trading.enums import OrderSide, TimeInForce
+from alpaca.trading.models import Order, Position, TradeAccount
 from alpaca.trading.requests import GetOrdersRequest, MarketOrderRequest
 
 # Below this, a diff is almost certainly float-weight rounding noise rather
@@ -34,21 +35,54 @@ def _client() -> TradingClient:
     return TradingClient(api_key, secret_key, paper=True)
 
 
+def _as_float(value: str | float | int | None) -> float:
+    if value is None:
+        raise ValueError("Alpaca returned an empty numeric field")
+    return float(value)
+
+
+def _optional_float(value: str | float | int | None) -> float | None:
+    if value is None:
+        return None
+    return float(value)
+
+
+def _require_account() -> TradeAccount:
+    account = _client().get_account()
+    if not isinstance(account, TradeAccount):
+        raise RuntimeError("Alpaca returned an unparsed account payload")
+    return account
+
+
+def _require_positions() -> list[Position]:
+    payload = _client().get_all_positions()
+    if not isinstance(payload, list) or any(not isinstance(item, Position) for item in payload):
+        raise RuntimeError("Alpaca returned an unparsed positions payload")
+    return payload
+
+
+def _require_orders(limit: int) -> list[Order]:
+    payload = _client().get_orders(GetOrdersRequest(limit=limit))
+    if not isinstance(payload, list) or any(not isinstance(item, Order) for item in payload):
+        raise RuntimeError("Alpaca returned an unparsed orders payload")
+    return payload
+
+
 def get_account() -> dict:
-    a = _client().get_account()
+    account = _require_account()
     return {
-        "equity": float(a.equity),
-        "cash": float(a.cash),
-        "buying_power": float(a.buying_power),
-        "portfolio_value": float(a.portfolio_value),
+        "equity": _as_float(account.equity),
+        "cash": _as_float(account.cash),
+        "buying_power": _as_float(account.buying_power),
+        "portfolio_value": _as_float(account.portfolio_value),
     }
 
 
 def get_positions() -> dict[str, dict]:
     """Current paper positions, keyed by ticker."""
     return {
-        p.symbol: {"qty": float(p.qty), "market_value": float(p.market_value)}
-        for p in _client().get_all_positions()
+        p.symbol: {"qty": _as_float(p.qty), "market_value": _as_float(p.market_value)}
+        for p in _require_positions()
     }
 
 
@@ -117,6 +151,8 @@ def submit_orders(orders: list[OrderPreview]) -> list[OrderResult]:
                     time_in_force=TimeInForce.DAY,
                 )
             )
+            if not isinstance(resp, Order):
+                raise RuntimeError("Alpaca returned an unparsed order payload")
             results.append(
                 OrderResult(
                     ticker=o.ticker,
@@ -141,14 +177,14 @@ def submit_orders(orders: list[OrderPreview]) -> list[OrderResult]:
 
 
 def get_recent_orders(limit: int = 20) -> list[dict]:
-    orders = _client().get_orders(GetOrdersRequest(limit=limit))
+    orders = _require_orders(limit)
     return [
         {
             "id": str(o.id),
             "symbol": o.symbol,
             "side": _enum_value(o.side),
-            "notional": float(o.notional) if o.notional is not None else None,
-            "qty": float(o.qty) if o.qty is not None else None,
+            "notional": _optional_float(o.notional),
+            "qty": _optional_float(o.qty),
             "status": _enum_value(o.status),
             "submitted_at": o.submitted_at.isoformat() if o.submitted_at else None,
             "filled_at": o.filled_at.isoformat() if o.filled_at else None,

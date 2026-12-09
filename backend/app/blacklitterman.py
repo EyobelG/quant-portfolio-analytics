@@ -109,7 +109,14 @@ def market_cap_weights(tickers: tuple[str, ...], prices: pd.DataFrame) -> dict:
 
     latest = prices.iloc[-1]
     if not missing:
-        caps = pd.Series({t: shares[t] * float(latest[t]) for t in tickers})
+        cap_values: dict[str, float] = {}
+        for ticker in tickers:
+            count = shares[ticker]
+            # `missing` already dropped empty counts. The check narrows the type.
+            if count is None:
+                continue
+            cap_values[ticker] = count * float(latest[ticker])
+        caps = pd.Series(cap_values)
         total = caps.sum()
         if total > 0:
             return {
@@ -340,7 +347,7 @@ def run_black_litterman(
 
 
 def historical_cap_weights(
-    prices: pd.DataFrame, shares: dict[str, float]
+    prices: pd.DataFrame, shares: dict[str, float | None]
 ) -> pd.DataFrame | None:
     """Market-cap weights through time, for the walk-forward comparison.
 

@@ -17,6 +17,27 @@ services:
           type: web
           name: quant-financial-advisor
           property: hostport
+      # Browser origins allowed to call the API. Comma-separated, no spaces
+      # required. Unset means localhost only, which breaks the deployed site.
+      - key: CORS_ORIGINS
+        value: https://quant-portfolio-web.onrender.com
+      # Bearer token for /api/broker/*. Set this in the Render dashboard.
+      # Until it is set, those routes return 503 and do not read or place orders.
+      # Use the same value as VITE_BROKER_API_TOKEN only if you accept the token
+      # being embedded in the static bundle. Otherwise leave the frontend var
+      # unset and paste the token into the paper-trading panel.
+      - key: BROKER_API_TOKEN
+        sync: false
+      # Alpaca paper keys. The client hardcodes paper=True. Without these,
+      # authenticated broker routes return 503.
+      - key: ALPACA_API_KEY
+        sync: false
+      - key: ALPACA_SECRET_KEY
+        sync: false
+      # Optional per-scope limits as COUNT/SECONDS. Defaults: broker 30/60,
+      # compute 20/60, advisor 20/60. Example: 10/60.
+      # - key: RATE_LIMIT_BROKER
+      #   value: 30/60
 
   - type: web
     name: quant-financial-advisor
@@ -46,3 +67,8 @@ services:
       # private-network name, which does not resolve from a browser.
       - key: VITE_API_BASE
         value: https://quant-portfolio-api.onrender.com
+      # Optional. Vite inlines this into the JS bundle, so anyone who can load
+      # the site can read it. Leave unset to keep the paper-trading panel locked
+      # until someone pastes BROKER_API_TOKEN in the browser.
+      - key: VITE_BROKER_API_TOKEN
+        sync: false
