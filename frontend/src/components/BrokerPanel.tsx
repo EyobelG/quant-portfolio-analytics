@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import type {
   BrokerAccount,
   BrokerOrder,
@@ -10,6 +10,38 @@ import type {
 const money = (v: number) =>
   v.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
+
+// Optional build-time token. It is baked into the static bundle, so leave it
+// unset on a public site and paste the token into the panel instead.
+const BUILD_TOKEN = (import.meta.env.VITE_BROKER_API_TOKEN ?? "").trim();
+const STORAGE_KEY = "quantfolio.brokerToken";
+
+function readSessionToken(): string {
+  try {
+    return (sessionStorage.getItem(STORAGE_KEY) ?? "").trim();
+  } catch {
+    return "";
+  }
+}
+
+function initialToken(): string {
+  return readSessionToken() || BUILD_TOKEN;
+}
+
+async function readBody(res: Response): Promise<Record<string, unknown>> {
+  let parsed: unknown;
+  try {
+    parsed = await res.json();
+  } catch {
+    if (!res.ok) return {};
+    throw new Error(`Request failed (${res.status}): response was not JSON`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    if (!res.ok) return {};
+    throw new Error(`Request failed (${res.status}): response was not a JSON object`);
+  }
+  return parsed as Record<string, unknown>;
+}
 
 export default function BrokerPanel({
   holdings,
@@ -28,41 +60,130 @@ export default function BrokerPanel({
   const [previewing, setPreviewing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [token, setToken] = useState(initialToken);
+  const [draft, setDraft] = useState("");
+  const [authRejected, setAuthRejected] = useState(false);
+  const [configDetail, setConfigDetail] = useState<string | null>(null);
+  // Lock hides the build-time token too, so a pasted replacement can take over.
+  const [suppressed, setSuppressed] = useState(false);
+  // Bumped on lock and unlock. Responses from an older generation are ignored,
+  // so a preview that was in flight cannot come back after the panel locks.
+  const generation = useRef(0);
+  // Stays set until the HTTP call finishes, including across lock and unlock,
+  // so a second paper order cannot be sent while the first is still in flight.
+  const submitInFlight = useRef(false);
+  const activeToken = suppressed ? "" : token;
 
-  const loadAccount = async () => {
+  const authHeaders = (json: boolean): HeadersInit => {
+    const headers: Record<string, string> = {};
+    if (json) headers["Content-Type"] = "application/json";
+    if (activeToken) headers.Authorization = `Bearer ${activeToken}`;
+    return headers;
+  };
+
+  const rejectToken = () => {
+    setAuthRejected(true);
+    setAccount(null);
+    setPreview(null);
+    setConfigured(true);
+  };
+
+  const loadAccount = async (gen: number) => {
+    if (!activeToken) return;
     try {
-      const res = await fetch(`${apiBase}/api/broker/account`);
+      const res = await fetch(`${apiBase}/api/broker/account`, { headers: authHeaders(false) });
+      if (gen !== generation.current) return;
+      if (res.status === 401 || res.status === 403) {
+        rejectToken();
+        return;
+      }
       if (res.status === 503) {
+        const body = await readBody(res);
+        if (gen !== generation.current) return;
         setConfigured(false);
+        setConfigDetail(typeof body.detail === "string" ? body.detail : null);
         return;
       }
       if (!res.ok) throw new Error(`Request failed (${res.status})`);
-      setAccount(await res.json());
+      const accountBody = await readBody(res);
+      if (gen !== generation.current) return;
+      if (typeof accountBody.equity !== "number") {
+        throw new Error("Broker account response was missing balances");
+      }
+      setAccount(accountBody as unknown as BrokerAccount);
       setConfigured(true);
+      setAuthRejected(false);
+      setConfigDetail(null);
     } catch {
-      // A transient Alpaca hiccup shouldn't block the rest of the page — the
+      // A transient Alpaca hiccup should not block the rest of the page. The
       // "Preview rebalance" button surfaces the same error if it recurs.
     }
   };
 
-  const loadOrders = async () => {
+  const loadOrders = async (gen: number) => {
+    if (!activeToken) return;
     try {
-      const res = await fetch(`${apiBase}/api/broker/orders`);
+      const res = await fetch(`${apiBase}/api/broker/orders`, { headers: authHeaders(false) });
+      if (gen !== generation.current) return;
+      if (res.status === 401 || res.status === 403) {
+        rejectToken();
+        return;
+      }
       if (!res.ok) return;
-      const body = await res.json();
-      setOrders(body.orders ?? []);
+      const body = await readBody(res);
+      if (gen !== generation.current) return;
+      setOrders(Array.isArray(body.orders) ? (body.orders as BrokerOrder[]) : []);
     } catch {
-      // Non-fatal — the history table just stays empty.
+      // Non-fatal. The history table just stays empty.
     }
   };
 
   useEffect(() => {
-    loadAccount();
-    loadOrders();
+    if (!activeToken) return;
+    const gen = generation.current;
+    loadAccount(gen);
+    loadOrders(gen);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apiBase]);
+  }, [apiBase, activeToken]);
+
+  const unlock = (event: FormEvent) => {
+    event.preventDefault();
+    const next = draft.trim();
+    if (!next) return;
+    generation.current += 1;
+    try {
+      sessionStorage.setItem(STORAGE_KEY, next);
+    } catch {
+      // Private mode can reject sessionStorage. The in-memory token still works.
+    }
+    setSuppressed(false);
+    setAuthRejected(false);
+    setError(null);
+    setPreview(null);
+    setToken(next);
+    setDraft("");
+  };
+
+  const lock = () => {
+    generation.current += 1;
+    try {
+      sessionStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Ignore. Clearing the in-memory token is enough for this page view.
+    }
+    setSuppressed(true);
+    setAuthRejected(false);
+    setAccount(null);
+    setPreview(null);
+    setResults(null);
+    setOrders([]);
+    setError(null);
+    setPreviewing(false);
+    setConfigured(true);
+  };
 
   const runPreview = async () => {
+    const gen = generation.current;
     setPreviewing(true);
     setError(null);
     setResults(null);
@@ -70,60 +191,125 @@ export default function BrokerPanel({
     try {
       const res = await fetch(`${apiBase}/api/broker/rebalance/preview`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders(true),
         body: JSON.stringify({
           holdings: holdings.filter((h) => h.ticker.trim() !== ""),
           period,
         }),
       });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.detail ?? `Request failed (${res.status})`);
-      setPreview(body);
+      if (gen !== generation.current) return;
+      if (res.status === 401 || res.status === 403) {
+        rejectToken();
+        return;
+      }
+      const body = await readBody(res);
+      if (gen !== generation.current) return;
+      if (!res.ok) {
+        throw new Error(
+          typeof body.detail === "string" ? body.detail : `Request failed (${res.status})`,
+        );
+      }
+      if (!Array.isArray(body.orders) || typeof body.strategy_label !== "string") {
+        throw new Error("Broker preview did not return an order list");
+      }
+      setPreview(body as unknown as RebalancePreview);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong");
+      if (gen === generation.current) {
+        setError(e instanceof Error ? e.message : "Something went wrong");
+      }
     } finally {
-      setPreviewing(false);
+      if (gen === generation.current) setPreviewing(false);
     }
   };
 
   const submit = async () => {
-    if (!preview) return;
+    if (!preview || submitInFlight.current) return;
+    const gen = generation.current;
+    const confirmed = preview;
+    submitInFlight.current = true;
     setSubmitting(true);
     setError(null);
     try {
       const res = await fetch(`${apiBase}/api/broker/rebalance/submit`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders(true),
         body: JSON.stringify({
-          orders: preview.orders.map((o) => ({
+          orders: confirmed.orders.map((o) => ({
             ticker: o.ticker,
             side: o.side,
             notional: o.notional,
           })),
         }),
       });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.detail ?? `Request failed (${res.status})`);
-      setResults(body.results);
+      if (gen !== generation.current) return;
+      if (res.status === 401 || res.status === 403) {
+        rejectToken();
+        return;
+      }
+      const body = await readBody(res);
+      if (gen !== generation.current) return;
+      if (!res.ok) {
+        throw new Error(
+          typeof body.detail === "string" ? body.detail : `Request failed (${res.status})`,
+        );
+      }
+      if (!Array.isArray(body.results)) {
+        throw new Error("Broker submit did not return order results");
+      }
+      setResults(body.results as OrderResult[]);
       setPreview(null);
-      loadAccount();
-      loadOrders();
+      loadAccount(gen);
+      loadOrders(gen);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong");
+      if (gen === generation.current) {
+        setError(e instanceof Error ? e.message : "Something went wrong");
+      }
     } finally {
+      submitInFlight.current = false;
       setSubmitting(false);
     }
   };
+
+  if (!activeToken || authRejected) {
+    return (
+      <div className="panel">
+        <h2>Paper Trading (Alpaca)</h2>
+        <p className="panel-sub">
+          Broker routes require a bearer token (<code>BROKER_API_TOKEN</code> on the API). The rest
+          of this page stays available without one. Paste the token to unlock the panel for this
+          browser session. It is kept in session storage and is not written into the page.
+        </p>
+        {authRejected && (
+          <div className="error-box">The server rejected that token. Check that it matches the API.</div>
+        )}
+        <form className="broker-unlock" onSubmit={unlock}>
+          <input
+            type="password"
+            autoComplete="off"
+            placeholder="Broker API token"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            aria-label="Broker API token"
+          />
+          <button className="primary-btn" type="submit" disabled={draft.trim() === ""}>
+            Unlock
+          </button>
+        </form>
+      </div>
+    );
+  }
 
   if (!configured) {
     return (
       <div className="panel">
         <h2>Paper Trading (Alpaca)</h2>
         <p className="panel-sub">
-          Not configured on this server. Set <code>ALPACA_API_KEY</code> and{" "}
-          <code>ALPACA_SECRET_KEY</code> — a paper key pair from the Alpaca dashboard, not a live
-          one — as environment variables on the API service to enable this panel.
+          {configDetail ??
+            "Not configured on this server. Set BROKER_API_TOKEN plus ALPACA_API_KEY and ALPACA_SECRET_KEY (a paper key pair, not a live one) on the API service."}
         </p>
+        <button className="ghost-btn" type="button" onClick={lock}>
+          Lock panel
+        </button>
       </div>
     );
   }
@@ -152,8 +338,11 @@ export default function BrokerPanel({
       {error && <div className="error-box">{error}</div>}
 
       <div className="results-actions" style={{ marginBottom: 16 }}>
-        <button className="primary-btn" onClick={runPreview} disabled={previewing}>
-          {previewing ? "Computing rebalance…" : "Preview rebalance"}
+        <button className="primary-btn" onClick={runPreview} disabled={previewing || submitting}>
+          {submitting ? "Sending order…" : previewing ? "Computing rebalance…" : "Preview rebalance"}
+        </button>
+        <button className="ghost-btn" type="button" onClick={lock}>
+          Lock panel
         </button>
         {preview && (
           <button className="ghost-btn" onClick={submit} disabled={submitting}>

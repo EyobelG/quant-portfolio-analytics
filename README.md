@@ -6,7 +6,7 @@ A full-stack web application for quantitative portfolio analysis. Enter a set of
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688)
 ![React](https://img.shields.io/badge/React-18-61dafb)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.5-3178c6)
-![Tests](https://img.shields.io/badge/tests-184%20passing-2fbf71)
+![Tests](https://img.shields.io/badge/tests-273%20passing-2fbf71)
 
 ---
 
@@ -107,7 +107,7 @@ backend/          FastAPI service
     broker.py       Alpaca paper-trading client and rebalance order diffing
     ticker_metrics.py  single-ticker snapshot for the AI advisor's data analyst
     advisor.py      proxies /api/advisor/* to the Go agent service's SSE API
-  tests/            108 tests, seeded
+  tests/            seeded numerics tests plus HTTP contract tests
 
 frontend/         React + TypeScript + Vite
   src/
@@ -144,7 +144,7 @@ cd backend
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --port 8000 --no-proxy-headers
 ```
 
 **Frontend** (in a second terminal)
@@ -155,7 +155,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173. The Vite dev server proxies `/api` to the backend on port 8000, so no CORS setup is needed in development.
+Open http://localhost:5173. The Vite dev server proxies `/api` to the backend on port 8000, so no CORS setup is needed in development. Analytics run with no token. Paper trading stays locked until you export `BROKER_API_TOKEN` (and the Alpaca paper keys) on the API and paste that token into the panel.
 
 ---
 
@@ -199,17 +199,43 @@ Bridge to the Go agent service. `session` creates an ADK session for a `user_id`
 
 Interactive docs are served at `/docs`.
 
+### Authentication, rate limits, and CORS
+
+Read-only analytics stay public, with no token, so the demo still loads:
+
+- `POST /api/analyze`
+- `POST /api/advanced`
+- `POST /api/black-litterman`
+- `GET /api/ticker/{ticker}/metrics`
+- `POST /api/advisor/session` and `POST /api/advisor/chat`
+- `GET /health`
+
+`/api/broker/*` is the exception. Those routes can read the paper account and submit orders, so they require `Authorization: Bearer <BROKER_API_TOKEN>`. There is one paper account and no user store, so this is a shared secret rather than a JWT: the token does not identify a person, it only gates the broker. Missing credentials are 401. A wrong token is 403. If `BROKER_API_TOKEN` is unset the routes return 503 and do not fall open.
+
+Submitting an order is unchanged: `POST /api/broker/rebalance/submit` only accepts the order list the caller already previewed and confirmed. It does not recompute weights.
+
+Rate limits are fixed windows per client and per scope. The client is the socket peer unless `TRUSTED_PROXY_HOPS` is set. That value is how many proxies append to `X-Forwarded-For` (set it to `1` on Render). A prepended fake address does not get its own bucket. Uvicorn is started with `--no-proxy-headers`, so it does not rewrite that peer from `X-Forwarded-For` before this code runs. The local default would trust loopback, and the Vite proxy connects from loopback. Defaults are 30/60 for broker routes, 20/60 for compute (`analyze`, `advanced`, `black-litterman`), 60/60 for `GET /api/ticker/{ticker}/metrics`, and 20/60 for the advisor proxy. Ticker lookups are separate so the Go agent's calls from one service IP do not spend the interactive compute budget. Override with `RATE_LIMIT_BROKER`, `RATE_LIMIT_COMPUTE`, `RATE_LIMIT_TICKER`, or `RATE_LIMIT_ADVISOR` set to `COUNT/SECONDS` (for example `10/60`). `0/60` disables that scope. A limited call returns 429 with `Retry-After`. The limiter is in-process, which matches a single Render worker, and expired windows are dropped. Health checks are not limited.
+
+CORS is not authentication. `CORS_ORIGINS` is a comma-separated list of browser origins. When it is unset, `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173`, and `http://127.0.0.1:4173` are allowed, so `npm run dev` and `npm run preview` keep working. Any other browser origin is rejected. Requests with no `Origin` header (curl, the Go agent) are unaffected.
+
+The React paper-trading panel does not call the broker until it has a token. Paste `BROKER_API_TOKEN` into the panel (stored in `sessionStorage` for that tab) or set `VITE_BROKER_API_TOKEN` at frontend build time. The Vite variable is inlined into the JavaScript bundle, so anyone who can load the site can read it. Leave it unset on a public deploy and paste the token when you want the panel.
+
 ---
 
 ## Testing
 
+Python 3.12, from `backend/`:
+
 ```bash
-cd backend
 pip install -r requirements-dev.txt
-python -m pytest tests/ -q
+ruff check app tests
+mypy app
+python -m pytest tests/ -q --cov=app --cov-report=term-missing --cov-fail-under=85
 ```
 
-176 tests, all seeded, run in about 20 seconds. They are written against closed forms and known-parameter simulations rather than recorded outputs, so a failure is a real regression:
+273 tests. Coverage of `app` is 89.7%, and pytest fails if it drops under 85%. `ruff` is the linter. `mypy` typechecks `app` with `check_untyped_defs` on. Libraries that do not ship stubs (pandas, scipy, yfinance, PyPortfolioOpt, scikit-learn, empyrical) are ignored as imports; the rest of our code is not. CI runs the same three commands on Python 3.12, then `npm run build` in `frontend/`. Python 3.13 is not used because the pinned pandas and numpy wheels do not install on it.
+
+The numerics tests are seeded. They are written against closed forms and known-parameter simulations rather than recorded outputs, so a failure is a real regression:
 
 - GARCH is fitted to simulated paths with known ω, α, β and checked for parameter recovery.
 - Risk contributions are asserted to sum exactly to portfolio volatility (Euler's theorem), and denoising to preserve the trace of the correlation matrix.
@@ -220,7 +246,7 @@ python -m pytest tests/ -q
 - Black-Litterman is checked against its own boundaries: no views leaves the posterior exactly equal to the prior, full confidence binds the view exactly, and zero confidence leaves the prior untouched.
 - Regime correlation is checked on synthetic data with a deliberately elevated tail correlation, and downside/upside capture is checked to recover a known ratio.
 
-CI runs the suite plus a frontend typecheck and build on every push.
+HTTP tests use FastAPI's `TestClient` with yfinance, Alpaca, and the advisor proxy stubbed, so the suite stays offline. They cover validation errors, degraded advanced blocks, broker auth (401 without a token, 403 with the wrong one, 503 when the server token is unset), rate limits, and CORS.
 
 ---
 
@@ -239,17 +265,29 @@ Render builds `quant-portfolio-api` (Python web service), `quant-financial-advis
 
 Without it set, the agent service starts but every chat turn returns a "quota exceeded" or auth error, and the panel surfaces that error inline rather than hanging.
 
-**Paper trading (optional):** the "Paper Trading" panel places orders through Alpaca's paper (simulated) trading API. It's inert until two secret env vars are set on the **`quant-portfolio-api`** service (Render dashboard → service → Environment — not in `render.yaml`, and not on the static frontend service):
+**Paper trading (optional, and locked until you set a token):** `/api/broker/*` requires a bearer token in addition to the Alpaca paper keys. Set these on **`quant-portfolio-api`** (Render dashboard, or the `sync: false` entries in `render.yaml`). Do not commit the values.
 
-- `ALPACA_API_KEY`
-- `ALPACA_SECRET_KEY`
+- `BROKER_API_TOKEN`: long random string. Until this is set, every broker route returns 503 and will not read balances or place orders. Analytics keep working.
+- `ALPACA_API_KEY` and `ALPACA_SECRET_KEY`: a paper key pair. Until these are set, an authenticated broker call returns 503.
+- `CORS_ORIGINS`: the blueprint sets `https://quant-portfolio-web.onrender.com`. If the static site uses another hostname, add it (comma-separated) or the browser will block the API. Until it includes the site you actually serve, the deployed UI cannot call the API.
+- `TRUSTED_PROXY_HOPS`: set to `1` on Render so the rate limit uses the proxy-appended client address. Leave it unset when the API is reached directly. The blueprint sets `1`.
+- `RATE_LIMIT_BROKER`, `RATE_LIMIT_COMPUTE`, `RATE_LIMIT_TICKER`, `RATE_LIMIT_ADVISOR`: optional `COUNT/SECONDS` overrides. Ticker defaults to 60/60 so advisor tool calls do not share the 20/60 compute budget.
 
-Generate a *paper* key pair from the Alpaca dashboard, not a live one — Alpaca issues separate key pairs for its paper and live endpoints, and live keys won't authenticate against paper at all. The client (`backend/app/broker.py`) hardcodes Alpaca's paper endpoint (`paper=True`) regardless of which keys are supplied, so no env var can accidentally point this feature at a live account. Without these vars set, `/api/broker/*` returns `503` and the frontend panel explains what's missing rather than erroring.
+On **`quant-portfolio-web`**, `VITE_BROKER_API_TOKEN` is optional and is inlined into the bundle at build time. Leave it unset unless you accept that anyone who loads the site can read the token. With it unset, the paper-trading panel stays locked until someone pastes the same `BROKER_API_TOKEN` into the form. A change to that variable needs a frontend rebuild.
+
+Generate a *paper* key pair from the Alpaca dashboard, not a live one. Alpaca issues separate key pairs for its paper and live endpoints, and live keys will not authenticate against paper. The client (`backend/app/broker.py`) hardcodes Alpaca's paper endpoint (`paper=True`) regardless of which keys are supplied, so no env var can point this feature at a live account.
+
+**What breaks until the new variables are set:**
+
+- `CORS_ORIGINS` missing or wrong: the deployed site's browser calls fail CORS. Local `npm run dev` still works, because the default allows the Vite origin.
+- `BROKER_API_TOKEN` missing: paper trading returns 503. The rest of the API is unchanged.
+- `VITE_BROKER_API_TOKEN` missing: the public panel shows an unlock form instead of account balances. Nothing else in the UI changes.
+- Alpaca keys missing: same as before, broker calls 503 after the token check passes.
 
 To deploy elsewhere, the frontend is a plain static bundle (`npm run build` → `dist/`) for Vercel, Netlify, or any static host — set `VITE_API_BASE` to the API's URL at build time. The backend runs on anything that hosts a Python web service, including the included `Dockerfile`:
 
 ```bash
-uvicorn app.main:app --host 0.0.0.0 --port $PORT
+uvicorn app.main:app --host 0.0.0.0 --port $PORT --no-proxy-headers
 ```
 
 ---

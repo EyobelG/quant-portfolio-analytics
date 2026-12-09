@@ -5,6 +5,11 @@ __pycache__/
 .venv/
 venv/
 .env
+.coverage
+coverage.xml
+htmlcov/
+.mypy_cache/
+.ruff_cache/
 .DS_Store
 *.log
 .vite/

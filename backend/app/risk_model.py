@@ -59,7 +59,6 @@ def ledoit_wolf_shrinkage(returns: pd.DataFrame, frequency: int = 252) -> dict:
 
     # The optimal intensity cannot exceed 1: b2 is capped at d2.
     b2 = min(b_bar2, d2)
-    a2 = d2 - b2
     intensity = float(b2 / d2) if d2 > 0 else 0.0
 
     shrunk = intensity * target + (1.0 - intensity) * S

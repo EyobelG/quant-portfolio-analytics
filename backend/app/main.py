@@ -1,23 +1,25 @@
 import logging
 
-from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import Depends, FastAPI, HTTPException
 
 from app import advisor, broker, sectors
 from app.advanced import cap_weight_panel, run_advanced
 from app.analytics import drawdown_series, return_distribution, sector_weights
+from app.auth import require_broker_token
 from app.backtest import run_backtest
 from app.blacklitterman import run_black_litterman
+from app.cors import OriginEnvCORSMiddleware
 from app.data import fetch_meta, fetch_prices, fetch_returns
+from app.limits import RateLimiter, enforce
 from app.metrics import compute_metrics, portfolio_returns
 from app.optimize import run_optimization
-from app.ticker_metrics import build_ticker_metrics
 from app.schemas import (
     AnalyzeResponse,
     BlackLittermanRequest,
     PortfolioRequest,
     RebalanceSubmitRequest,
 )
+from app.ticker_metrics import build_ticker_metrics
 from app.walkforward import select_best_strategy
 
 logging.basicConfig(level=logging.INFO)
@@ -28,15 +30,25 @@ app = FastAPI(
     version="1.0.0",
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# Origins come from CORS_ORIGINS (localhost defaults when unset). Not "*":
+# a browser on another site must not be able to call this API with the
+# visitor's broker token. Requests with no Origin header are unchanged.
+app.add_middleware(OriginEnvCORSMiddleware)
 
+app.state.limiter = RateLimiter()
 
-app.include_router(advisor.router)
+# Read-only analytics stay public so the demo works with no credentials:
+# /api/analyze, /api/advanced, /api/black-litterman, /api/ticker, /api/advisor.
+# Ticker snapshots use their own limiter so the advisor's server-side lookups
+# do not spend the interactive compute budget.
+# /api/broker/* can read the paper account and submit orders, so it requires
+# BROKER_API_TOKEN. Order submission still only accepts the previewed list.
+# Rate limit first so anonymous floods count, then require the broker token.
+_broker_guard = [Depends(enforce("broker")), Depends(require_broker_token)]
+_compute_guard = [Depends(enforce("compute"))]
+_ticker_guard = [Depends(enforce("ticker"))]
+
+app.include_router(advisor.router, dependencies=[Depends(enforce("advisor"))])
 
 
 @app.get("/health")
@@ -68,7 +80,7 @@ def _resolve_holdings(req: PortfolioRequest) -> tuple[tuple[str, ...], dict[str,
             detail=f"Duplicate ticker(s): {', '.join(sorted(duplicates))}. Combine them into one holding.",
         )
 
-    weights = {t: h.weight for t, h in zip(seen, req.holdings)}
+    weights = {t: h.weight for t, h in zip(seen, req.holdings, strict=False)}
     total = sum(weights.values())
     if abs(total - 1.0) > 1e-3:
         raise HTTPException(
@@ -78,7 +90,7 @@ def _resolve_holdings(req: PortfolioRequest) -> tuple[tuple[str, ...], dict[str,
     return tuple(seen), weights
 
 
-@app.post("/api/analyze", response_model=AnalyzeResponse)
+@app.post("/api/analyze", response_model=AnalyzeResponse, dependencies=_compute_guard)
 def analyze(req: PortfolioRequest):
     tickers, weights = _resolve_holdings(req)
 
@@ -88,7 +100,7 @@ def analyze(req: PortfolioRequest):
         bench_prices = fetch_prices((req.benchmark,), req.period)
         bench_returns = bench_prices[req.benchmark].pct_change().dropna()
     except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e))
+        raise HTTPException(status_code=422, detail=str(e)) from e
 
     periods = sectors.periods_per_year(tickers)
     port_ret = portfolio_returns(returns, weights)
@@ -125,7 +137,7 @@ def analyze(req: PortfolioRequest):
     }
 
 
-@app.get("/api/ticker/{ticker}/metrics")
+@app.get("/api/ticker/{ticker}/metrics", dependencies=_ticker_guard)
 def ticker_metrics(ticker: str, period: str = "3y"):
     """Single-ticker snapshot for the financial-advisor agent's data analyst.
 
@@ -134,10 +146,10 @@ def ticker_metrics(ticker: str, period: str = "3y"):
     try:
         return build_ticker_metrics(ticker, period)
     except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e))
+        raise HTTPException(status_code=422, detail=str(e)) from e
 
 
-@app.post("/api/advanced")
+@app.post("/api/advanced", dependencies=_compute_guard)
 def advanced(req: PortfolioRequest):
     """Statistical inference, risk decomposition, GARCH, walk-forward, factors.
 
@@ -157,7 +169,7 @@ def advanced(req: PortfolioRequest):
         bench_prices = fetch_prices((req.benchmark,), req.period)
         bench_returns = bench_prices[req.benchmark].pct_change().dropna()
     except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e))
+        raise HTTPException(status_code=422, detail=str(e)) from e
 
     periods = sectors.periods_per_year(tickers)
     port_ret = portfolio_returns(returns, weights)
@@ -179,7 +191,7 @@ def advanced(req: PortfolioRequest):
     )
 
 
-@app.post("/api/black-litterman")
+@app.post("/api/black-litterman", dependencies=_compute_guard)
 def black_litterman(req: BlackLittermanRequest):
     """Equilibrium implied returns, optionally blended with user views.
 
@@ -194,7 +206,7 @@ def black_litterman(req: BlackLittermanRequest):
         returns = fetch_returns(tickers, req.period)
         bench_prices = fetch_prices((req.benchmark,), req.period)[req.benchmark]
     except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e))
+        raise HTTPException(status_code=422, detail=str(e)) from e
 
     if len(tickers) < 2:
         raise HTTPException(
@@ -211,7 +223,7 @@ def black_litterman(req: BlackLittermanRequest):
         )
     except Exception as e:
         logging.getLogger(__name__).warning("Black-Litterman failed: %s", e, exc_info=True)
-        raise HTTPException(status_code=422, detail=f"Could not solve the model: {e}")
+        raise HTTPException(status_code=422, detail=f"Could not solve the model: {e}") from e
 
 
 def _broker_call(fn):
@@ -219,28 +231,28 @@ def _broker_call(fn):
     try:
         return fn()
     except broker.BrokerNotConfigured as e:
-        raise HTTPException(status_code=503, detail=str(e))
+        raise HTTPException(status_code=503, detail=str(e)) from e
     except Exception as e:
         logging.getLogger(__name__).warning("Alpaca request failed: %s", e, exc_info=True)
-        raise HTTPException(status_code=502, detail=f"Alpaca request failed: {e}")
+        raise HTTPException(status_code=502, detail=f"Alpaca request failed: {e}") from e
 
 
-@app.get("/api/broker/account")
+@app.get("/api/broker/account", dependencies=_broker_guard)
 def broker_account():
     return _broker_call(broker.get_account)
 
 
-@app.get("/api/broker/positions")
+@app.get("/api/broker/positions", dependencies=_broker_guard)
 def broker_positions():
     return _broker_call(broker.get_positions)
 
 
-@app.get("/api/broker/orders")
+@app.get("/api/broker/orders", dependencies=_broker_guard)
 def broker_orders():
     return {"orders": _broker_call(broker.get_recent_orders)}
 
 
-@app.post("/api/broker/rebalance/preview")
+@app.post("/api/broker/rebalance/preview", dependencies=_broker_guard)
 def broker_rebalance_preview(req: PortfolioRequest):
     """Pick whichever strategy currently backtests best out-of-sample and diff
     its target weights against the live paper account, without submitting
@@ -254,7 +266,7 @@ def broker_rebalance_preview(req: PortfolioRequest):
         prices = fetch_prices(tickers, req.period)
         returns = fetch_returns(tickers, req.period)
     except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e))
+        raise HTTPException(status_code=422, detail=str(e)) from e
 
     periods = sectors.periods_per_year(tickers)
     cap_weights = cap_weight_panel(prices)
@@ -264,7 +276,7 @@ def broker_rebalance_preview(req: PortfolioRequest):
             returns, weights, periods_per_year=periods, cap_weights=cap_weights
         )
     except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e))
+        raise HTTPException(status_code=422, detail=str(e)) from e
 
     account = _broker_call(broker.get_account)
     positions = _broker_call(broker.get_positions)
@@ -280,7 +292,7 @@ def broker_rebalance_preview(req: PortfolioRequest):
     }
 
 
-@app.post("/api/broker/rebalance/submit")
+@app.post("/api/broker/rebalance/submit", dependencies=_broker_guard)
 def broker_rebalance_submit(req: RebalanceSubmitRequest):
     """Submit exactly the orders the caller previewed and confirmed."""
     orders = [

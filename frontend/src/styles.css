@@ -1210,6 +1210,12 @@ select:focus {
   gap: 8px;
 }
 
+.results-actions .primary-btn,
+.results-actions .ghost-btn {
+  width: auto;
+  margin-top: 0;
+}
+
 .ghost-btn:disabled {
   opacity: 0.55;
   cursor: default;
@@ -1434,6 +1440,22 @@ select:focus {
   margin-top: 0;
   padding: 0 18px;
   align-self: stretch;
+}
+
+.broker-unlock {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.broker-unlock input {
+  flex: 1;
+}
+
+.broker-unlock .primary-btn {
+  width: auto;
+  margin-top: 0;
+  white-space: nowrap;
 }
 
 .advisor-error {

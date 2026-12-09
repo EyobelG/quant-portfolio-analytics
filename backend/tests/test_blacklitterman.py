@@ -112,7 +112,7 @@ class TestPrior:
     def test_market_weights_follow_capitalization(self, panel, bench):
         """Shares x price, so AAA (4e9 shares) must outweigh DDD (5e8)."""
         out = _run(panel, bench, [])
-        w = dict(zip(out["tickers"], out["market_weights"]))
+        w = dict(zip(out["tickers"], out["market_weights"], strict=False))
         assert w["AAA"] > w["BBB"] > w["CCC"] > w["DDD"]
         assert sum(out["market_weights"]) == pytest.approx(1.0)
 
@@ -147,7 +147,7 @@ class TestViewsMoveThePosterior:
             bench,
             [{"type": "absolute", "asset": "AAA", "value": 0.25, "confidence": 1.0}],
         )
-        posterior = dict(zip(out["tickers"], out["posterior_returns"]))
+        posterior = dict(zip(out["tickers"], out["posterior_returns"], strict=False))
         assert posterior["AAA"] == pytest.approx(0.25, abs=1e-9)
         assert out["views"][0]["adoption"] == pytest.approx(1.0, abs=1e-6)
 
@@ -192,7 +192,7 @@ class TestViewsMoveThePosterior:
         spread moves toward the view, so that is what is asserted.
         """
         base = _run(panel, bench, [])
-        prior = dict(zip(base["tickers"], base["prior_returns"]))
+        prior = dict(zip(base["tickers"], base["prior_returns"], strict=False))
         prior_spread = prior["AAA"] - prior["CCC"]
 
         out = _run(
@@ -208,7 +208,7 @@ class TestViewsMoveThePosterior:
                 }
             ],
         )
-        post = dict(zip(out["tickers"], out["posterior_returns"]))
+        post = dict(zip(out["tickers"], out["posterior_returns"], strict=False))
         assert post["AAA"] - post["CCC"] > prior_spread
 
     def test_full_confidence_relative_view_binds_exactly(self, panel, bench):
@@ -225,7 +225,7 @@ class TestViewsMoveThePosterior:
                 }
             ],
         )
-        post = dict(zip(out["tickers"], out["posterior_returns"]))
+        post = dict(zip(out["tickers"], out["posterior_returns"], strict=False))
         assert post["AAA"] - post["DDD"] == pytest.approx(0.06, abs=1e-9)
 
     def test_diagnostics_describe_both_view_types_uniformly(self, panel, bench):

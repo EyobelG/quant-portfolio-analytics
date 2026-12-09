@@ -35,7 +35,9 @@ async def create_session(req: AdvisorSessionRequest):
         try:
             resp = await client.post(url, json={})
         except httpx.HTTPError as e:
-            raise HTTPException(status_code=502, detail=f"advisor service unreachable: {e}")
+            raise HTTPException(
+                status_code=502, detail=f"advisor service unreachable: {e}"
+            ) from e
     if resp.status_code >= 400:
         raise HTTPException(status_code=resp.status_code, detail=resp.text)
     return resp.json()

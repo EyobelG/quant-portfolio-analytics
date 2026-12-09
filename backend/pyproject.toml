@@ -1,0 +1,53 @@
+[tool.ruff]
+target-version = "py312"
+line-length = 110
+src = ["app", "tests"]
+
+[tool.ruff.lint]
+# E/F catch real bugs, I keeps imports stable, B flags exception chaining.
+# UP is left off: it wants zip(..., strict=False) and isinstance unions that
+# do not change behavior and would touch the numerics modules.
+# Line length is 110 because the quant modules are comment-heavy.
+select = ["E", "F", "I", "B"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["app"]
+
+[tool.coverage.report]
+show_missing = true
+
+[tool.mypy]
+python_version = "3.12"
+packages = ["app"]
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+check_untyped_defs = true
+no_implicit_optional = true
+pretty = true
+show_error_codes = true
+
+# Third-party packages that ship no type stubs. Our modules are still checked.
+# cachetools is covered by types-cachetools in requirements-dev.txt.
+[[tool.mypy.overrides]]
+module = [
+  "yfinance",
+  "yfinance.*",
+  "empyrical",
+  "empyrical.*",
+  "pypfopt",
+  "pypfopt.*",
+  "sklearn",
+  "sklearn.*",
+  "pandas",
+  "pandas.*",
+  "scipy",
+  "scipy.*",
+]
+ignore_missing_imports = true
