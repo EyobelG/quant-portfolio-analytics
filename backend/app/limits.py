@@ -117,6 +117,10 @@ def client_ip(request: Request) -> str:
     into a fresh rate-limit bucket. Set TRUSTED_PROXY_HOPS to the number of
     proxies that append an address (1 on Render). The client is that many
     hops from the right, so a prepended fake address does not count.
+
+    Uvicorn must be started with ``--no-proxy-headers``. Its default trusts
+    ``127.0.0.1`` and would rewrite ``request.client`` from this header before
+    we see it, which is exactly how the local Vite proxy connects.
     """
     peer = _peer(request)
     hops = trusted_proxy_hops()

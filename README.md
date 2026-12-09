@@ -144,7 +144,7 @@ cd backend
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --port 8000 --no-proxy-headers
 ```
 
 **Frontend** (in a second terminal)
@@ -214,7 +214,7 @@ Read-only analytics stay public, with no token, so the demo still loads:
 
 Submitting an order is unchanged: `POST /api/broker/rebalance/submit` only accepts the order list the caller already previewed and confirmed. It does not recompute weights.
 
-Rate limits are fixed windows per client and per scope. The client is the socket peer unless `TRUSTED_PROXY_HOPS` is set. That value is how many proxies append to `X-Forwarded-For` (set it to `1` on Render). A prepended fake address does not get its own bucket. Defaults are 30/60 for broker routes, 20/60 for compute (`analyze`, `advanced`, `black-litterman`), 60/60 for `GET /api/ticker/{ticker}/metrics`, and 20/60 for the advisor proxy. Ticker lookups are separate so the Go agent's calls from one service IP do not spend the interactive compute budget. Override with `RATE_LIMIT_BROKER`, `RATE_LIMIT_COMPUTE`, `RATE_LIMIT_TICKER`, or `RATE_LIMIT_ADVISOR` set to `COUNT/SECONDS` (for example `10/60`). `0/60` disables that scope. A limited call returns 429 with `Retry-After`. The limiter is in-process, which matches a single Render worker, and expired windows are dropped. Health checks are not limited.
+Rate limits are fixed windows per client and per scope. The client is the socket peer unless `TRUSTED_PROXY_HOPS` is set. That value is how many proxies append to `X-Forwarded-For` (set it to `1` on Render). A prepended fake address does not get its own bucket. Uvicorn is started with `--no-proxy-headers`, so it does not rewrite that peer from `X-Forwarded-For` before this code runs. The local default would trust loopback, and the Vite proxy connects from loopback. Defaults are 30/60 for broker routes, 20/60 for compute (`analyze`, `advanced`, `black-litterman`), 60/60 for `GET /api/ticker/{ticker}/metrics`, and 20/60 for the advisor proxy. Ticker lookups are separate so the Go agent's calls from one service IP do not spend the interactive compute budget. Override with `RATE_LIMIT_BROKER`, `RATE_LIMIT_COMPUTE`, `RATE_LIMIT_TICKER`, or `RATE_LIMIT_ADVISOR` set to `COUNT/SECONDS` (for example `10/60`). `0/60` disables that scope. A limited call returns 429 with `Retry-After`. The limiter is in-process, which matches a single Render worker, and expired windows are dropped. Health checks are not limited.
 
 CORS is not authentication. `CORS_ORIGINS` is a comma-separated list of browser origins. When it is unset, `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173`, and `http://127.0.0.1:4173` are allowed, so `npm run dev` and `npm run preview` keep working. Any other browser origin is rejected. Requests with no `Origin` header (curl, the Go agent) are unaffected.
 
@@ -287,7 +287,7 @@ Generate a *paper* key pair from the Alpaca dashboard, not a live one. Alpaca is
 To deploy elsewhere, the frontend is a plain static bundle (`npm run build` → `dist/`) for Vercel, Netlify, or any static host — set `VITE_API_BASE` to the API's URL at build time. The backend runs on anything that hosts a Python web service, including the included `Dockerfile`:
 
 ```bash
-uvicorn app.main:app --host 0.0.0.0 --port $PORT
+uvicorn app.main:app --host 0.0.0.0 --port $PORT --no-proxy-headers
 ```
 
 ---

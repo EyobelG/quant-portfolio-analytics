@@ -28,6 +28,21 @@ function initialToken(): string {
   return readSessionToken() || BUILD_TOKEN;
 }
 
+async function readBody(res: Response): Promise<Record<string, unknown>> {
+  let parsed: unknown;
+  try {
+    parsed = await res.json();
+  } catch {
+    if (!res.ok) return {};
+    throw new Error(`Request failed (${res.status}): response was not JSON`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    if (!res.ok) return {};
+    throw new Error(`Request failed (${res.status}): response was not a JSON object`);
+  }
+  return parsed as Record<string, unknown>;
+}
+
 export default function BrokerPanel({
   holdings,
   period,
@@ -54,6 +69,9 @@ export default function BrokerPanel({
   // Bumped on lock and unlock. Responses from an older generation are ignored,
   // so a preview that was in flight cannot come back after the panel locks.
   const generation = useRef(0);
+  // Stays set until the HTTP call finishes, including across lock and unlock,
+  // so a second paper order cannot be sent while the first is still in flight.
+  const submitInFlight = useRef(false);
   const activeToken = suppressed ? "" : token;
 
   const authHeaders = (json: boolean): HeadersInit => {
@@ -80,13 +98,19 @@ export default function BrokerPanel({
         return;
       }
       if (res.status === 503) {
-        const body = await res.json().catch(() => ({}));
+        const body = await readBody(res);
+        if (gen !== generation.current) return;
         setConfigured(false);
         setConfigDetail(typeof body.detail === "string" ? body.detail : null);
         return;
       }
       if (!res.ok) throw new Error(`Request failed (${res.status})`);
-      setAccount(await res.json());
+      const accountBody = await readBody(res);
+      if (gen !== generation.current) return;
+      if (typeof accountBody.equity !== "number") {
+        throw new Error("Broker account response was missing balances");
+      }
+      setAccount(accountBody as unknown as BrokerAccount);
       setConfigured(true);
       setAuthRejected(false);
       setConfigDetail(null);
@@ -106,8 +130,9 @@ export default function BrokerPanel({
         return;
       }
       if (!res.ok) return;
-      const body = await res.json();
-      setOrders(body.orders ?? []);
+      const body = await readBody(res);
+      if (gen !== generation.current) return;
+      setOrders(Array.isArray(body.orders) ? (body.orders as BrokerOrder[]) : []);
     } catch {
       // Non-fatal. The history table just stays empty.
     }
@@ -154,7 +179,6 @@ export default function BrokerPanel({
     setOrders([]);
     setError(null);
     setPreviewing(false);
-    setSubmitting(false);
     setConfigured(true);
   };
 
@@ -178,10 +202,17 @@ export default function BrokerPanel({
         rejectToken();
         return;
       }
-      const body = await res.json().catch(() => ({}));
+      const body = await readBody(res);
       if (gen !== generation.current) return;
-      if (!res.ok) throw new Error(body.detail ?? `Request failed (${res.status})`);
-      setPreview(body);
+      if (!res.ok) {
+        throw new Error(
+          typeof body.detail === "string" ? body.detail : `Request failed (${res.status})`,
+        );
+      }
+      if (!Array.isArray(body.orders) || typeof body.strategy_label !== "string") {
+        throw new Error("Broker preview did not return an order list");
+      }
+      setPreview(body as unknown as RebalancePreview);
     } catch (e) {
       if (gen === generation.current) {
         setError(e instanceof Error ? e.message : "Something went wrong");
@@ -192,9 +223,10 @@ export default function BrokerPanel({
   };
 
   const submit = async () => {
-    if (!preview) return;
+    if (!preview || submitInFlight.current) return;
     const gen = generation.current;
     const confirmed = preview;
+    submitInFlight.current = true;
     setSubmitting(true);
     setError(null);
     try {
@@ -214,10 +246,17 @@ export default function BrokerPanel({
         rejectToken();
         return;
       }
-      const body = await res.json().catch(() => ({}));
+      const body = await readBody(res);
       if (gen !== generation.current) return;
-      if (!res.ok) throw new Error(body.detail ?? `Request failed (${res.status})`);
-      setResults(body.results);
+      if (!res.ok) {
+        throw new Error(
+          typeof body.detail === "string" ? body.detail : `Request failed (${res.status})`,
+        );
+      }
+      if (!Array.isArray(body.results)) {
+        throw new Error("Broker submit did not return order results");
+      }
+      setResults(body.results as OrderResult[]);
       setPreview(null);
       loadAccount(gen);
       loadOrders(gen);
@@ -226,7 +265,8 @@ export default function BrokerPanel({
         setError(e instanceof Error ? e.message : "Something went wrong");
       }
     } finally {
-      if (gen === generation.current) setSubmitting(false);
+      submitInFlight.current = false;
+      setSubmitting(false);
     }
   };
 
@@ -298,8 +338,8 @@ export default function BrokerPanel({
       {error && <div className="error-box">{error}</div>}
 
       <div className="results-actions" style={{ marginBottom: 16 }}>
-        <button className="primary-btn" onClick={runPreview} disabled={previewing}>
-          {previewing ? "Computing rebalance…" : "Preview rebalance"}
+        <button className="primary-btn" onClick={runPreview} disabled={previewing || submitting}>
+          {submitting ? "Sending order…" : previewing ? "Computing rebalance…" : "Preview rebalance"}
         </button>
         <button className="ghost-btn" type="button" onClick={lock}>
           Lock panel
