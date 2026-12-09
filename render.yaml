@@ -34,8 +34,13 @@ services:
         sync: false
       - key: ALPACA_SECRET_KEY
         sync: false
+      # Render appends the client address to X-Forwarded-For. 1 means use
+      # that appended hop. Leave this unset only if the process is reached
+      # directly, or a caller can mint a fresh rate-limit bucket per header.
+      - key: TRUSTED_PROXY_HOPS
+        value: "1"
       # Optional per-scope limits as COUNT/SECONDS. Defaults: broker 30/60,
-      # compute 20/60, advisor 20/60. Example: 10/60.
+      # compute 20/60, ticker 60/60, advisor 20/60. Example: 10/60.
       # - key: RATE_LIMIT_BROKER
       #   value: 30/60
 

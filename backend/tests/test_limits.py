@@ -2,7 +2,7 @@
 
 from starlette.requests import Request
 
-from app.limits import RateLimiter, budget, client_ip
+from app.limits import RateLimiter, budget, client_ip, trusted_proxy_hops
 
 
 def test_window_expires_and_reports_retry_after(monkeypatch):
@@ -41,7 +41,7 @@ def test_unknown_scope_has_a_fallback_budget(monkeypatch):
     assert budget("other") == (60, 60.0)
 
 
-def test_client_ip_prefers_the_forwarded_header_and_falls_back():
+def test_socket_peer_is_used_unless_proxy_hops_are_configured():
     forwarded = Request(
         {
             "type": "http",
@@ -49,10 +49,37 @@ def test_client_ip_prefers_the_forwarded_header_and_falls_back():
             "client": ("127.0.0.1", 1234),
         }
     )
-    assert client_ip(forwarded) == "203.0.113.9"
+    assert client_ip(forwarded) == "127.0.0.1"
 
     direct = Request({"type": "http", "headers": [], "client": ("192.0.2.4", 9)})
     assert client_ip(direct) == "192.0.2.4"
 
     missing = Request({"type": "http", "headers": []})
     assert client_ip(missing) == "unknown"
+
+
+def test_trusted_proxy_hops_use_the_appended_address(monkeypatch):
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
+    # A client can prepend a fake hop. The proxy appends the address it saw,
+    # so one trusted hop means the rightmost value.
+    request = Request(
+        {
+            "type": "http",
+            "headers": [(b"x-forwarded-for", b"198.51.100.2, 203.0.113.9")],
+            "client": ("10.0.0.4", 1),
+        }
+    )
+    assert client_ip(request) == "203.0.113.9"
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "nope")
+    assert trusted_proxy_hops() == 0
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "0")
+    assert trusted_proxy_hops() == 0
+
+
+def test_expired_windows_are_dropped_when_any_client_hits(monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_BROKER", "1/10")
+    limiter = RateLimiter()
+    assert limiter.hit("broker", "gone", now=0.0) is None
+    assert limiter.hit("broker", "still-here", now=11.0) is None
+    assert ("broker", "gone") not in limiter._windows
+    assert ("broker", "still-here") in limiter._windows

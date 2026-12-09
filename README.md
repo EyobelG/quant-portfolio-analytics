@@ -6,7 +6,7 @@ A full-stack web application for quantitative portfolio analysis. Enter a set of
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688)
 ![React](https://img.shields.io/badge/React-18-61dafb)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.5-3178c6)
-![Tests](https://img.shields.io/badge/tests-269%20passing-2fbf71)
+![Tests](https://img.shields.io/badge/tests-273%20passing-2fbf71)
 
 ---
 
@@ -214,7 +214,7 @@ Read-only analytics stay public, with no token, so the demo still loads:
 
 Submitting an order is unchanged: `POST /api/broker/rebalance/submit` only accepts the order list the caller already previewed and confirmed. It does not recompute weights.
 
-Rate limits are fixed windows per client IP (the first `X-Forwarded-For` hop, otherwise the socket peer) and per scope. Defaults are 30/60 for broker routes, 20/60 for the compute routes (`analyze`, `advanced`, `black-litterman`, ticker metrics), and 20/60 for the advisor proxy. Override with `RATE_LIMIT_BROKER`, `RATE_LIMIT_COMPUTE`, or `RATE_LIMIT_ADVISOR` set to `COUNT/SECONDS` (for example `10/60`). `0/60` disables that scope. A limited call returns 429 with `Retry-After`. The limiter is in-process, which matches a single Render worker. Health checks are not limited.
+Rate limits are fixed windows per client and per scope. The client is the socket peer unless `TRUSTED_PROXY_HOPS` is set. That value is how many proxies append to `X-Forwarded-For` (set it to `1` on Render). A prepended fake address does not get its own bucket. Defaults are 30/60 for broker routes, 20/60 for compute (`analyze`, `advanced`, `black-litterman`), 60/60 for `GET /api/ticker/{ticker}/metrics`, and 20/60 for the advisor proxy. Ticker lookups are separate so the Go agent's calls from one service IP do not spend the interactive compute budget. Override with `RATE_LIMIT_BROKER`, `RATE_LIMIT_COMPUTE`, `RATE_LIMIT_TICKER`, or `RATE_LIMIT_ADVISOR` set to `COUNT/SECONDS` (for example `10/60`). `0/60` disables that scope. A limited call returns 429 with `Retry-After`. The limiter is in-process, which matches a single Render worker, and expired windows are dropped. Health checks are not limited.
 
 CORS is not authentication. `CORS_ORIGINS` is a comma-separated list of browser origins. When it is unset, `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173`, and `http://127.0.0.1:4173` are allowed, so `npm run dev` and `npm run preview` keep working. Any other browser origin is rejected. Requests with no `Origin` header (curl, the Go agent) are unaffected.
 
@@ -233,7 +233,7 @@ mypy app
 python -m pytest tests/ -q --cov=app --cov-report=term-missing --cov-fail-under=85
 ```
 
-269 tests. Coverage of `app` is 89.7%, and pytest fails if it drops under 85%. `ruff` is the linter. `mypy` typechecks `app` with `check_untyped_defs` on. Libraries that do not ship stubs (pandas, scipy, yfinance, PyPortfolioOpt, scikit-learn, empyrical) are ignored as imports; the rest of our code is not. CI runs the same three commands on Python 3.12, then `npm run build` in `frontend/`. Python 3.13 is not used because the pinned pandas and numpy wheels do not install on it.
+273 tests. Coverage of `app` is 89.7%, and pytest fails if it drops under 85%. `ruff` is the linter. `mypy` typechecks `app` with `check_untyped_defs` on. Libraries that do not ship stubs (pandas, scipy, yfinance, PyPortfolioOpt, scikit-learn, empyrical) are ignored as imports; the rest of our code is not. CI runs the same three commands on Python 3.12, then `npm run build` in `frontend/`. Python 3.13 is not used because the pinned pandas and numpy wheels do not install on it.
 
 The numerics tests are seeded. They are written against closed forms and known-parameter simulations rather than recorded outputs, so a failure is a real regression:
 
@@ -270,7 +270,8 @@ Without it set, the agent service starts but every chat turn returns a "quota ex
 - `BROKER_API_TOKEN`: long random string. Until this is set, every broker route returns 503 and will not read balances or place orders. Analytics keep working.
 - `ALPACA_API_KEY` and `ALPACA_SECRET_KEY`: a paper key pair. Until these are set, an authenticated broker call returns 503.
 - `CORS_ORIGINS`: the blueprint sets `https://quant-portfolio-web.onrender.com`. If the static site uses another hostname, add it (comma-separated) or the browser will block the API. Until it includes the site you actually serve, the deployed UI cannot call the API.
-- `RATE_LIMIT_BROKER`, `RATE_LIMIT_COMPUTE`, `RATE_LIMIT_ADVISOR`: optional `COUNT/SECONDS` overrides.
+- `TRUSTED_PROXY_HOPS`: set to `1` on Render so the rate limit uses the proxy-appended client address. Leave it unset when the API is reached directly. The blueprint sets `1`.
+- `RATE_LIMIT_BROKER`, `RATE_LIMIT_COMPUTE`, `RATE_LIMIT_TICKER`, `RATE_LIMIT_ADVISOR`: optional `COUNT/SECONDS` overrides. Ticker defaults to 60/60 so advisor tool calls do not share the 20/60 compute budget.
 
 On **`quant-portfolio-web`**, `VITE_BROKER_API_TOKEN` is optional and is inlined into the bundle at build time. Leave it unset unless you accept that anyone who loads the site can read the token. With it unset, the paper-trading panel stays locked until someone pastes the same `BROKER_API_TOKEN` into the form. A change to that variable needs a frontend rebuild.
 

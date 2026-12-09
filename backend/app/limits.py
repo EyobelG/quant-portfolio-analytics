@@ -22,10 +22,13 @@ from dataclasses import dataclass
 from fastapi import HTTPException, Request
 
 # Requests per window. Compute covers analyze, advanced, and Black-Litterman.
+# Ticker snapshots have their own budget: the Go advisor calls that route from
+# one service IP, and it must not spend the interactive compute quota.
 # Broker is tighter because those routes can read the account and submit orders.
 _DEFAULTS: dict[str, tuple[int, float]] = {
     "broker": (30, 60.0),
     "compute": (20, 60.0),
+    "ticker": (60, 60.0),
     "advisor": (20, 60.0),
 }
 
@@ -34,6 +37,7 @@ _DEFAULTS: dict[str, tuple[int, float]] = {
 class _Window:
     start: float
     count: int
+    window: float
 
 
 class RateLimiter:
@@ -53,9 +57,17 @@ class RateLimiter:
         moment = time.monotonic() if now is None else now
         key = (scope, client)
         with self._lock:
+            # Drop every expired window, including clients who never come back.
+            stale = [
+                seen
+                for seen, slot in self._windows.items()
+                if moment - slot.start >= slot.window
+            ]
+            for seen in stale:
+                del self._windows[seen]
             slot = self._windows.get(key)
-            if slot is None or moment - slot.start >= window:
-                self._windows[key] = _Window(start=moment, count=1)
+            if slot is None:
+                self._windows[key] = _Window(start=moment, count=1, window=window)
                 return None
             if slot.count >= capacity:
                 retry = math.ceil(window - (moment - slot.start))
@@ -80,22 +92,41 @@ def budget(scope: str) -> tuple[int, float]:
     return count, window
 
 
-def client_ip(request: Request) -> str:
-    """First address in X-Forwarded-For, otherwise the socket peer.
-
-    Render (and most reverse proxies) append the client address. A caller who
-    can reach the process directly can forge the header, so this is a fairness
-    key behind the proxy, not an authentication boundary. Broker routes still
-    require the bearer token.
-    """
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded:
-        first = forwarded.split(",")[0].strip()
-        if first:
-            return first
+def _peer(request: Request) -> str:
     if request.client is not None and request.client.host:
         return request.client.host
     return "unknown"
+
+
+def trusted_proxy_hops() -> int:
+    raw = os.environ.get("TRUSTED_PROXY_HOPS", "").strip()
+    if not raw:
+        return 0
+    try:
+        hops = int(raw)
+    except ValueError:
+        return 0
+    return hops if hops > 0 else 0
+
+
+def client_ip(request: Request) -> str:
+    """Socket peer, unless TRUSTED_PROXY_HOPS says a proxy appended the client.
+
+    The header is ignored by default. A caller who can reach the process
+    directly can put anything in X-Forwarded-For, and that must not move them
+    into a fresh rate-limit bucket. Set TRUSTED_PROXY_HOPS to the number of
+    proxies that append an address (1 on Render). The client is that many
+    hops from the right, so a prepended fake address does not count.
+    """
+    peer = _peer(request)
+    hops = trusted_proxy_hops()
+    if hops <= 0:
+        return peer
+    forwarded = request.headers.get("x-forwarded-for", "")
+    parts = [part.strip() for part in forwarded.split(",") if part.strip()]
+    if len(parts) < hops:
+        return peer
+    return parts[-hops]
 
 
 def enforce(scope: str) -> Callable[[Request], None]:

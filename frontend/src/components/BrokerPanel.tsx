@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import type {
   BrokerAccount,
   BrokerOrder,
@@ -49,22 +49,34 @@ export default function BrokerPanel({
   const [draft, setDraft] = useState("");
   const [authRejected, setAuthRejected] = useState(false);
   const [configDetail, setConfigDetail] = useState<string | null>(null);
+  // Lock hides the build-time token too, so a pasted replacement can take over.
+  const [suppressed, setSuppressed] = useState(false);
+  // Bumped on lock and unlock. Responses from an older generation are ignored,
+  // so a preview that was in flight cannot come back after the panel locks.
+  const generation = useRef(0);
+  const activeToken = suppressed ? "" : token;
 
   const authHeaders = (json: boolean): HeadersInit => {
     const headers: Record<string, string> = {};
     if (json) headers["Content-Type"] = "application/json";
-    if (token) headers.Authorization = `Bearer ${token}`;
+    if (activeToken) headers.Authorization = `Bearer ${activeToken}`;
     return headers;
   };
 
-  const loadAccount = async () => {
-    if (!token) return;
+  const rejectToken = () => {
+    setAuthRejected(true);
+    setAccount(null);
+    setPreview(null);
+    setConfigured(true);
+  };
+
+  const loadAccount = async (gen: number) => {
+    if (!activeToken) return;
     try {
       const res = await fetch(`${apiBase}/api/broker/account`, { headers: authHeaders(false) });
+      if (gen !== generation.current) return;
       if (res.status === 401 || res.status === 403) {
-        setAuthRejected(true);
-        setAccount(null);
-        setConfigured(true);
+        rejectToken();
         return;
       }
       if (res.status === 503) {
@@ -84,12 +96,13 @@ export default function BrokerPanel({
     }
   };
 
-  const loadOrders = async () => {
-    if (!token) return;
+  const loadOrders = async (gen: number) => {
+    if (!activeToken) return;
     try {
       const res = await fetch(`${apiBase}/api/broker/orders`, { headers: authHeaders(false) });
+      if (gen !== generation.current) return;
       if (res.status === 401 || res.status === 403) {
-        setAuthRejected(true);
+        rejectToken();
         return;
       }
       if (!res.ok) return;
@@ -101,43 +114,52 @@ export default function BrokerPanel({
   };
 
   useEffect(() => {
-    if (!token) return;
-    loadAccount();
-    loadOrders();
+    if (!activeToken) return;
+    const gen = generation.current;
+    loadAccount(gen);
+    loadOrders(gen);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apiBase, token]);
+  }, [apiBase, activeToken]);
 
   const unlock = (event: FormEvent) => {
     event.preventDefault();
     const next = draft.trim();
     if (!next) return;
+    generation.current += 1;
     try {
       sessionStorage.setItem(STORAGE_KEY, next);
     } catch {
       // Private mode can reject sessionStorage. The in-memory token still works.
     }
+    setSuppressed(false);
     setAuthRejected(false);
     setError(null);
+    setPreview(null);
     setToken(next);
     setDraft("");
   };
 
   const lock = () => {
+    generation.current += 1;
     try {
       sessionStorage.removeItem(STORAGE_KEY);
     } catch {
       // Ignore. Clearing the in-memory token is enough for this page view.
     }
-    setToken(BUILD_TOKEN);
+    setSuppressed(true);
     setAuthRejected(false);
     setAccount(null);
     setPreview(null);
     setResults(null);
     setOrders([]);
     setError(null);
+    setPreviewing(false);
+    setSubmitting(false);
+    setConfigured(true);
   };
 
   const runPreview = async () => {
+    const gen = generation.current;
     setPreviewing(true);
     setError(null);
     setResults(null);
@@ -151,18 +173,28 @@ export default function BrokerPanel({
           period,
         }),
       });
-      const body = await res.json();
+      if (gen !== generation.current) return;
+      if (res.status === 401 || res.status === 403) {
+        rejectToken();
+        return;
+      }
+      const body = await res.json().catch(() => ({}));
+      if (gen !== generation.current) return;
       if (!res.ok) throw new Error(body.detail ?? `Request failed (${res.status})`);
       setPreview(body);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong");
+      if (gen === generation.current) {
+        setError(e instanceof Error ? e.message : "Something went wrong");
+      }
     } finally {
-      setPreviewing(false);
+      if (gen === generation.current) setPreviewing(false);
     }
   };
 
   const submit = async () => {
     if (!preview) return;
+    const gen = generation.current;
+    const confirmed = preview;
     setSubmitting(true);
     setError(null);
     try {
@@ -170,27 +202,35 @@ export default function BrokerPanel({
         method: "POST",
         headers: authHeaders(true),
         body: JSON.stringify({
-          orders: preview.orders.map((o) => ({
+          orders: confirmed.orders.map((o) => ({
             ticker: o.ticker,
             side: o.side,
             notional: o.notional,
           })),
         }),
       });
-      const body = await res.json();
+      if (gen !== generation.current) return;
+      if (res.status === 401 || res.status === 403) {
+        rejectToken();
+        return;
+      }
+      const body = await res.json().catch(() => ({}));
+      if (gen !== generation.current) return;
       if (!res.ok) throw new Error(body.detail ?? `Request failed (${res.status})`);
       setResults(body.results);
       setPreview(null);
-      loadAccount();
-      loadOrders();
+      loadAccount(gen);
+      loadOrders(gen);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong");
+      if (gen === generation.current) {
+        setError(e instanceof Error ? e.message : "Something went wrong");
+      }
     } finally {
-      setSubmitting(false);
+      if (gen === generation.current) setSubmitting(false);
     }
   };
 
-  if (!token || authRejected) {
+  if (!activeToken || authRejected) {
     return (
       <div className="panel">
         <h2>Paper Trading (Alpaca)</h2>
@@ -227,6 +267,9 @@ export default function BrokerPanel({
           {configDetail ??
             "Not configured on this server. Set BROKER_API_TOKEN plus ALPACA_API_KEY and ALPACA_SECRET_KEY (a paper key pair, not a live one) on the API service."}
         </p>
+        <button className="ghost-btn" type="button" onClick={lock}>
+          Lock panel
+        </button>
       </div>
     );
   }
@@ -258,11 +301,9 @@ export default function BrokerPanel({
         <button className="primary-btn" onClick={runPreview} disabled={previewing}>
           {previewing ? "Computing rebalance…" : "Preview rebalance"}
         </button>
-        {token !== BUILD_TOKEN && (
-          <button className="ghost-btn" type="button" onClick={lock}>
-            Lock panel
-          </button>
-        )}
+        <button className="ghost-btn" type="button" onClick={lock}>
+          Lock panel
+        </button>
         {preview && (
           <button className="ghost-btn" onClick={submit} disabled={submitting}>
             {submitting ? "Sending…" : "Send to Alpaca (paper)"}

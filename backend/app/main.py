@@ -39,11 +39,14 @@ app.state.limiter = RateLimiter()
 
 # Read-only analytics stay public so the demo works with no credentials:
 # /api/analyze, /api/advanced, /api/black-litterman, /api/ticker, /api/advisor.
+# Ticker snapshots use their own limiter so the advisor's server-side lookups
+# do not spend the interactive compute budget.
 # /api/broker/* can read the paper account and submit orders, so it requires
 # BROKER_API_TOKEN. Order submission still only accepts the previewed list.
 # Rate limit first so anonymous floods count, then require the broker token.
 _broker_guard = [Depends(enforce("broker")), Depends(require_broker_token)]
 _compute_guard = [Depends(enforce("compute"))]
+_ticker_guard = [Depends(enforce("ticker"))]
 
 app.include_router(advisor.router, dependencies=[Depends(enforce("advisor"))])
 
@@ -134,7 +137,7 @@ def analyze(req: PortfolioRequest):
     }
 
 
-@app.get("/api/ticker/{ticker}/metrics", dependencies=_compute_guard)
+@app.get("/api/ticker/{ticker}/metrics", dependencies=_ticker_guard)
 def ticker_metrics(ticker: str, period: str = "3y"):
     """Single-ticker snapshot for the financial-advisor agent's data analyst.
 

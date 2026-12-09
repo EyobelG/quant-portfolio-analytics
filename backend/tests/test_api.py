@@ -710,6 +710,7 @@ class TestRateLimit:
     def test_broker_limit_and_per_ip_buckets(self, client, monkeypatch):
         monkeypatch.setenv("BROKER_API_TOKEN", "test-token")
         monkeypatch.setenv("RATE_LIMIT_BROKER", "2/60")
+        monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
         app.state.limiter.reset()
         monkeypatch.setattr(broker, "get_account", _account)
         headers = {"Authorization": "Bearer test-token"}
@@ -725,6 +726,20 @@ class TestRateLimit:
             headers={**headers, "X-Forwarded-For": "203.0.113.8"},
         )
         assert other.status_code == 200
+
+    def test_forwarded_for_does_not_bypass_the_limit_without_trusted_hops(self, client, monkeypatch):
+        monkeypatch.setenv("BROKER_API_TOKEN", "test-token")
+        monkeypatch.setenv("RATE_LIMIT_BROKER", "1/60")
+        monkeypatch.delenv("TRUSTED_PROXY_HOPS", raising=False)
+        app.state.limiter.reset()
+        monkeypatch.setattr(broker, "get_account", _account)
+        headers = {"Authorization": "Bearer test-token"}
+        assert client.get("/api/broker/account", headers=headers).status_code == 200
+        spoofed = client.get(
+            "/api/broker/account",
+            headers={**headers, "X-Forwarded-For": "203.0.113.50"},
+        )
+        assert spoofed.status_code == 429
 
     def test_anonymous_broker_calls_count_toward_the_limit(self, client, monkeypatch):
         monkeypatch.setenv("BROKER_API_TOKEN", "test-token")
@@ -748,6 +763,21 @@ class TestRateLimit:
 
         for _ in range(5):
             assert client.get("/health").status_code == 200
+
+    def test_ticker_lookups_do_not_share_the_compute_budget(self, client, market, monkeypatch):
+        monkeypatch.setenv("RATE_LIMIT_COMPUTE", "1/60")
+        monkeypatch.setenv("RATE_LIMIT_TICKER", "2/60")
+        app.state.limiter.reset()
+
+        def build(ticker, period="3y"):
+            return {"ticker": ticker}
+
+        monkeypatch.setattr("app.main.build_ticker_metrics", build)
+        assert client.post("/api/analyze", json=_portfolio()).status_code == 200
+        assert client.post("/api/analyze", json=_portfolio()).status_code == 429
+        assert client.get("/api/ticker/AAPL/metrics").status_code == 200
+        assert client.get("/api/ticker/MSFT/metrics").status_code == 200
+        assert client.get("/api/ticker/JPM/metrics").status_code == 429
 
     def test_advisor_is_limited(self, client, monkeypatch):
         import app.advisor as advisor
