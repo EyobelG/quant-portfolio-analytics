@@ -26,6 +26,12 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
 
+from app import regime_classifier
+
+# Below this many in-sample days for a regime, its own covariance is too noisy
+# to trust -- same threshold convention as walkforward._MIN_DAYS_PER_REGIME.
+_MIN_DAYS_PER_REGIME = 20
+
 
 def ledoit_wolf_shrinkage(returns: pd.DataFrame, frequency: int = 252) -> dict:
     """Shrink the sample covariance toward a scaled identity target.
@@ -140,6 +146,63 @@ def marchenko_pastur_denoise(returns: pd.DataFrame, frequency: int = 252) -> dic
         # RMT assumes p and n are both large; with a handful of holdings the
         # bulk edge is only indicative.
         "reliable": bool(p >= 10),
+    }
+
+
+def regime_blended_covariance(returns: pd.DataFrame, periods: int = 252) -> dict:
+    """Blend per-regime covariance matrices by today's regime probabilities.
+
+    A single covariance matrix averaged over the whole lookback window is the
+    most misleading number in portfolio risk: two assets that look barely
+    correlated across a calm multi-year average can move in lockstep on the
+    handful of days that actually matter. This fits a separate Ledoit-Wolf-
+    shrunk covariance within each unsupervised regime the classifier finds,
+    then blends them by the Gaussian mixture's own posterior probability of
+    being in each regime as of the most recent day -- so the risk model used
+    for sizing a position reacts to which kind of market today resembles,
+    not an average over years that may not resemble today at all.
+    """
+    features = regime_classifier.compute_features(returns)
+    regimes = regime_classifier.fit_regimes(features)
+    labels = regimes["labels"]
+    level_names = regimes["level_names"]
+    aligned = returns.loc[labels.index]
+
+    flat = ledoit_wolf_shrinkage(returns, frequency=periods)
+    flat_cov = flat["covariance"]
+
+    regime_covs = []
+    for k in range(len(level_names)):
+        in_regime = aligned.loc[labels == k]
+        if len(in_regime) < _MIN_DAYS_PER_REGIME:
+            regime_covs.append(flat_cov)
+        else:
+            regime_covs.append(ledoit_wolf_shrinkage(in_regime, frequency=periods)["covariance"])
+
+    today_probs = regimes["posterior"].iloc[-1]
+    blended = sum(today_probs[name] * regime_covs[k] for k, name in enumerate(level_names))
+    blended = pd.DataFrame(blended, index=returns.columns, columns=returns.columns)
+
+    def _corr(cov: pd.DataFrame) -> np.ndarray:
+        c = cov.to_numpy()
+        d = np.diag(1.0 / np.sqrt(np.diag(c)))
+        return d @ c @ d
+
+    n = len(returns.columns)
+    iu = np.triu_indices(n, k=1)
+    corr_shift = np.abs(_corr(blended)[iu] - _corr(flat_cov)[iu])
+    max_shift = float(corr_shift.max()) if corr_shift.size else 0.0
+
+    return {
+        "tickers": list(returns.columns),
+        "level_names": level_names,
+        "current_regime_probabilities": {name: float(today_probs[name]) for name in level_names},
+        "current_regime": level_names[int(labels.iloc[-1])],
+        "blended_covariance": blended.round(6).to_dict(),
+        "flat_covariance": flat_cov.round(6).to_dict(),
+        "blended_volatility": {t: float(np.sqrt(blended.loc[t, t])) for t in returns.columns},
+        "flat_volatility": {t: float(np.sqrt(flat_cov.loc[t, t])) for t in returns.columns},
+        "max_correlation_shift": max_shift,
     }
 
 
