@@ -9,10 +9,12 @@ import pandas as pd
 import pytest
 
 from app.risk_model import (
+    cvar_contributions,
     effective_number_of_bets,
     equal_risk_contribution,
     ledoit_wolf_shrinkage,
     marchenko_pastur_denoise,
+    min_cvar_portfolio,
     risk_contributions,
 )
 
@@ -178,6 +180,52 @@ class TestEffectiveBets:
             S = r.cov().to_numpy()
             w = rng.dirichlet(np.ones(7))
             assert 1.0 <= effective_number_of_bets(w, S)["effective_bets"] <= 7.0 + 1e-9
+
+
+def _correlated_prices(n=750, p=5, rho=0.5, seed=0):
+    """Price levels from the same equicorrelated return structure, for the
+    optimizer tests (which need prices, not returns)."""
+    r = _correlated_returns(n=n, p=p, rho=rho, seed=seed)
+    return (1.0 + r).cumprod() * 100.0
+
+
+class TestCvarContributions:
+    def test_percent_contributions_sum_to_one(self):
+        r = _correlated_returns(n=500, p=5, seed=1)
+        w = np.array([0.3, 0.2, 0.2, 0.15, 0.15])
+        out = cvar_contributions(r, w, alpha=0.05)
+        assert sum(out["percent_contributions"]) == pytest.approx(1.0, rel=1e-9)
+
+    def test_cvar_is_at_least_var(self):
+        r = _correlated_returns(n=500, p=5, seed=2)
+        w = np.full(5, 0.2)
+        out = cvar_contributions(r, w, alpha=0.05)
+        assert out["cvar"] >= out["var"]
+        assert out["var"] >= 0
+
+    def test_raises_when_too_few_tail_observations(self):
+        r = _correlated_returns(n=10, p=3, seed=3)
+        with pytest.raises(ValueError):
+            cvar_contributions(r, np.full(3, 1 / 3), alpha=0.05)
+
+
+class TestMinCvarPortfolio:
+    def test_weights_are_a_long_only_allocation(self):
+        prices = _correlated_prices(n=500, p=5, seed=4)
+        out = min_cvar_portfolio(prices, periods_per_year=252, alpha=0.05)
+        assert sum(out["weights"].values()) == pytest.approx(1.0, abs=1e-4)
+        assert all(v >= -1e-6 for v in out["weights"].values())
+
+    def test_minimizes_cvar_versus_equal_weight(self):
+        prices = _correlated_prices(n=500, p=5, seed=5)
+        out = min_cvar_portfolio(prices, periods_per_year=252, alpha=0.05)
+
+        returns = prices.pct_change().dropna()
+        equal_w = np.full(5, 0.2)
+        equal_cvar = cvar_contributions(returns, equal_w, alpha=0.05)["cvar"]
+
+        assert out["cvar"] <= equal_cvar + 1e-9
+        assert out["cvar"] >= 0
 
 
 class TestEqualRiskContribution:

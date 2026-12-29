@@ -141,6 +141,31 @@ def risk_structure_block(
     }
 
 
+def cvar_block(returns: pd.DataFrame, weights: dict[str, float], prices: pd.DataFrame, periods: int) -> dict:
+    """Tail-risk decomposition and the minimum-CVaR alternative allocation."""
+    tickers = list(returns.columns)
+    w = np.array([weights.get(t, 0.0) for t in tickers], dtype=float)
+    total = w.sum()
+    if total > 0:
+        w = w / total
+
+    contrib = risk_model.cvar_contributions(returns, w, alpha=0.05)
+    min_cvar = risk_model.min_cvar_portfolio(prices, periods_per_year=periods, alpha=0.05)
+
+    return {
+        "tickers": tickers,
+        "weights": [float(v) for v in w],
+        "cvar": contrib["cvar"],
+        "var": contrib["var"],
+        "alpha": contrib["alpha"],
+        "n_tail_observations": contrib["n_tail_observations"],
+        "percent_contributions": contrib["percent_contributions"],
+        "min_cvar_weights": [min_cvar["weights"].get(t, 0.0) for t in tickers],
+        "min_cvar_expected_return": min_cvar["expected_return"],
+        "min_cvar_value": min_cvar["cvar"],
+    }
+
+
 def volatility_block(port_ret: pd.Series, periods: int) -> dict:
     """Is volatility constant, and if not, where is it heading?"""
     arch = volatility.arch_lm_test(port_ret, lags=5)
@@ -224,6 +249,7 @@ def run_advanced(
         "risk_structure": _block(
             "risk_structure", lambda: risk_structure_block(returns, weights, periods)
         ),
+        "cvar": _block("cvar", lambda: cvar_block(returns, weights, prices, periods)),
         "volatility": _block("volatility", lambda: volatility_block(port_ret, periods)),
         # A groupby and a few corr() calls — milliseconds, so it rides along
         # here rather than costing the frontend another round trip.

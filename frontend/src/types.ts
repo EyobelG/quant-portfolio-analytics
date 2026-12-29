@@ -202,6 +202,19 @@ export type RiskStructure = Degradable<{
   risk_parity: { weights: number[]; volatility: number; converged: boolean };
 }>;
 
+export type CvarBlock = Degradable<{
+  tickers: string[];
+  weights: number[];
+  cvar: number;
+  var: number;
+  alpha: number;
+  n_tail_observations: number;
+  percent_contributions: number[];
+  min_cvar_weights: number[];
+  min_cvar_expected_return: number;
+  min_cvar_value: number;
+}>;
+
 export interface Garch {
   omega: number;
   alpha: number;
@@ -339,6 +352,7 @@ export type RegimeML = Degradable<{
 export interface AdvancedResponse {
   inference: Inference;
   risk_structure: RiskStructure;
+  cvar: CvarBlock;
   volatility: VolatilityBlock;
   regimes: Regimes;
   walk_forward: WalkForward;

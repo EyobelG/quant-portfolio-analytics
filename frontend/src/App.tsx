@@ -5,6 +5,7 @@ import BlackLittermanPanel from "./components/BlackLittermanPanel";
 import BrokerPanel from "./components/BrokerPanel";
 import CompositionPanel from "./components/CompositionPanel";
 import CorrelationMatrix from "./components/CorrelationMatrix";
+import CvarPanel from "./components/CvarPanel";
 import DistributionChart from "./components/DistributionChart";
 import DrawdownChart from "./components/DrawdownChart";
 import FactorPanel from "./components/FactorPanel";
@@ -275,6 +276,9 @@ export default function App() {
                   </div>
                   <div id="riskstructure">
                     <RiskStructurePanel rs={advanced.risk_structure} />
+                  </div>
+                  <div id="cvar">
+                    <CvarPanel cv={advanced.cvar} />
                   </div>
                   <div id="regimes">
                     <RegimeCorrelationPanel reg={advanced.regimes} />

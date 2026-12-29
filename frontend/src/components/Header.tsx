@@ -12,6 +12,7 @@ const SECTIONS = [
   { id: "frontier", label: "Frontier" },
   { id: "composition", label: "Composition" },
   { id: "allocation", label: "Allocation" },
+  { id: "cvar", label: "Tail Risk" },
   { id: "macro", label: "Macro" },
 ];
 
