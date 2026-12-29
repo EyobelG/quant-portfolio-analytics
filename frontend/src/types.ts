@@ -449,3 +449,33 @@ export interface AdvisorMessage {
   author: string;
   text: string;
 }
+
+/* ---------- Live market data (GET /api/market/pulse, GET /api/macro) ---------- */
+
+export interface MarketPulseItem {
+  symbol: string;
+  label: string;
+  price: number;
+  change_pct: number;
+}
+
+export interface MacroPoint {
+  date: string;
+  value: number;
+}
+
+export interface MacroSeries {
+  series_id: string;
+  label: string;
+  unit: string;
+  latest: number;
+  change_1y: number | null;
+  history: MacroPoint[];
+}
+
+export interface DriftRow {
+  ticker: string;
+  target_pct: number;
+  actual_pct: number;
+  drift_pct: number;
+}

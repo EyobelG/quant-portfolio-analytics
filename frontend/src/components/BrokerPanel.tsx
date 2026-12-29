@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import type {
   BrokerAccount,
   BrokerOrder,
+  DriftRow,
   Holding,
   OrderResult,
   RebalancePreview,
@@ -43,6 +44,10 @@ async function readBody(res: Response): Promise<Record<string, unknown>> {
   return parsed as Record<string, unknown>;
 }
 
+// Below this, a diff is normal day-to-day price noise, not something worth
+// interrupting the user over.
+const DRIFT_ALERT_THRESHOLD = 5;
+
 export default function BrokerPanel({
   holdings,
   period,
@@ -57,6 +62,7 @@ export default function BrokerPanel({
   const [preview, setPreview] = useState<RebalancePreview | null>(null);
   const [results, setResults] = useState<OrderResult[] | null>(null);
   const [orders, setOrders] = useState<BrokerOrder[]>([]);
+  const [drift, setDrift] = useState<DriftRow[]>([]);
   const [previewing, setPreviewing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,6 +79,44 @@ export default function BrokerPanel({
   // so a second paper order cannot be sent while the first is still in flight.
   const submitInFlight = useRef(false);
   const activeToken = suppressed ? "" : token;
+  const notified = useRef(new Set<string>());
+
+  const loadDrift = async (gen: number) => {
+    if (!activeToken) return;
+    try {
+      const res = await fetch(`${apiBase}/api/broker/drift`, {
+        method: "POST",
+        headers: authHeaders(true),
+        body: JSON.stringify({
+          holdings: holdings.filter((h) => h.ticker.trim() !== ""),
+          period,
+        }),
+      });
+      if (gen !== generation.current) return;
+      if (res.status === 401 || res.status === 403) {
+        rejectToken();
+        return;
+      }
+      if (res.status === 503 || !res.ok) return;
+      const body = await readBody(res);
+      if (gen !== generation.current) return;
+      const rows: DriftRow[] = Array.isArray(body.drift) ? (body.drift as DriftRow[]) : [];
+      setDrift(rows);
+
+      if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+        for (const row of rows) {
+          if (Math.abs(row.drift_pct) >= DRIFT_ALERT_THRESHOLD && !notified.current.has(row.ticker)) {
+            notified.current.add(row.ticker);
+            new Notification(`${row.ticker} has drifted ${row.drift_pct.toFixed(1)}pts from target`, {
+              body: `Target ${row.target_pct.toFixed(1)}% · Actual ${row.actual_pct.toFixed(1)}% — consider rebalancing.`,
+            });
+          }
+        }
+      }
+    } catch {
+      // Non-fatal — the drift row in the table just stays stale.
+    }
+  };
 
   const authHeaders = (json: boolean): HeadersInit => {
     const headers: Record<string, string> = {};
@@ -143,6 +187,9 @@ export default function BrokerPanel({
     const gen = generation.current;
     loadAccount(gen);
     loadOrders(gen);
+    if (typeof Notification !== "undefined" && Notification.permission === "default") {
+      Notification.requestPermission();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apiBase, activeToken]);
 
@@ -181,6 +228,11 @@ export default function BrokerPanel({
     setPreviewing(false);
     setConfigured(true);
   };
+
+  useEffect(() => {
+    if (configured && activeToken) loadDrift(generation.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [configured, activeToken, holdings, period]);
 
   const runPreview = async () => {
     const gen = generation.current;
@@ -332,6 +384,34 @@ export default function BrokerPanel({
             <strong>{money(account.cash)}</strong> · Buying power{" "}
             <strong>{money(account.buying_power)}</strong>
           </p>
+        </div>
+      )}
+
+      {drift.length > 0 && (
+        <div className="matrix-scroll">
+          <table className="weights-table">
+            <thead>
+              <tr>
+                <th>Ticker</th>
+                <th>Target</th>
+                <th>Actual</th>
+                <th>Drift</th>
+              </tr>
+            </thead>
+            <tbody>
+              {drift.map((d) => (
+                <tr key={d.ticker}>
+                  <td>{d.ticker}</td>
+                  <td className="muted-cell">{d.target_pct.toFixed(1)}%</td>
+                  <td className="muted-cell">{d.actual_pct.toFixed(1)}%</td>
+                  <td className={Math.abs(d.drift_pct) >= DRIFT_ALERT_THRESHOLD ? "bad" : undefined}>
+                    {d.drift_pct >= 0 ? "+" : ""}
+                    {d.drift_pct.toFixed(1)}pts
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
 

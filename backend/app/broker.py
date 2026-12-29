@@ -127,6 +127,32 @@ def build_rebalance_orders(
     return orders
 
 
+def compute_drift(
+    target_weights: dict[str, float], positions: dict[str, dict], equity: float
+) -> list[dict]:
+    """How far the live paper book has wandered from the target allocation.
+
+    Target weight comes from the user's portfolio, not a rebalance preview's
+    output, so this is comparable before any orders are ever placed.
+    """
+    if equity <= 0:
+        return []
+    tickers = set(target_weights) | set(positions)
+    out = []
+    for ticker in sorted(tickers):
+        target_pct = target_weights.get(ticker, 0.0) * 100
+        actual_pct = positions.get(ticker, {}).get("market_value", 0.0) / equity * 100
+        out.append(
+            {
+                "ticker": ticker,
+                "target_pct": round(target_pct, 2),
+                "actual_pct": round(actual_pct, 2),
+                "drift_pct": round(actual_pct - target_pct, 2),
+            }
+        )
+    return out
+
+
 @dataclass
 class OrderResult:
     ticker: str

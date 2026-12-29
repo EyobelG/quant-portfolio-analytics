@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import Logo from "./Logo";
+import MarketPulse from "./MarketPulse";
 
 const GITHUB_URL = "https://github.com/EyobelG/quant-portfolio-analytics";
 const LINKEDIN_URL = "https://www.linkedin.com/in/eyobelgebre/";
@@ -11,6 +12,7 @@ const SECTIONS = [
   { id: "frontier", label: "Frontier" },
   { id: "composition", label: "Composition" },
   { id: "allocation", label: "Allocation" },
+  { id: "macro", label: "Macro" },
 ];
 
 function GitHubIcon() {
@@ -29,7 +31,7 @@ function LinkedInIcon() {
   );
 }
 
-export default function Header({ hasResults }: { hasResults: boolean }) {
+export default function Header({ hasResults, apiBase }: { hasResults: boolean; apiBase: string }) {
   const [active, setActive] = useState<string>("");
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -123,6 +125,7 @@ export default function Header({ hasResults }: { hasResults: boolean }) {
           )}
         </div>
       </div>
+      <MarketPulse apiBase={apiBase} />
     </header>
   );
 }

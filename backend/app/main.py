@@ -9,7 +9,8 @@ from app.auth import require_broker_token
 from app.backtest import run_backtest
 from app.blacklitterman import run_black_litterman
 from app.cors import OriginEnvCORSMiddleware
-from app.data import fetch_meta, fetch_prices, fetch_returns
+from app.data import fetch_market_pulse, fetch_meta, fetch_prices, fetch_returns
+from app.fred import fetch_macro_series
 from app.limits import RateLimiter, enforce
 from app.metrics import compute_metrics, portfolio_returns
 from app.optimize import run_optimization
@@ -137,6 +138,19 @@ def analyze(req: PortfolioRequest):
     }
 
 
+@app.get("/api/market/pulse", dependencies=_compute_guard)
+def market_pulse():
+    try:
+        return {"items": fetch_market_pulse()}
+    except ValueError as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
+
+
+@app.get("/api/macro", dependencies=_compute_guard)
+def macro():
+    return {"series": fetch_macro_series()}
+
+
 @app.get("/api/ticker/{ticker}/metrics", dependencies=_ticker_guard)
 def ticker_metrics(ticker: str, period: str = "3y"):
     """Single-ticker snapshot for the financial-advisor agent's data analyst.
@@ -250,6 +264,15 @@ def broker_positions():
 @app.get("/api/broker/orders", dependencies=_broker_guard)
 def broker_orders():
     return {"orders": _broker_call(broker.get_recent_orders)}
+
+
+@app.post("/api/broker/drift", dependencies=_broker_guard)
+def broker_drift(req: PortfolioRequest):
+    """How far the live paper account has drifted from the user's target weights."""
+    _, weights = _resolve_holdings(req)
+    account = _broker_call(broker.get_account)
+    positions = _broker_call(broker.get_positions)
+    return {"drift": broker.compute_drift(weights, positions, account["equity"])}
 
 
 @app.post("/api/broker/rebalance/preview", dependencies=_broker_guard)

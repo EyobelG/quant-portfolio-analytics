@@ -65,6 +65,42 @@ def fetch_returns(tickers: tuple[str, ...], period: str = "3y") -> pd.DataFrame:
     return prices.pct_change().dropna()
 
 
+# Fixed watchlist for the header ticker strip: major US indices, vol, the
+# 10-year yield, and bitcoin as a non-equity reference point. Short TTL since
+# this is meant to feel live, unlike the hour-long cache above.
+_PULSE_SYMBOLS: tuple[tuple[str, str], ...] = (
+    ("^GSPC", "S&P 500"),
+    ("^IXIC", "Nasdaq"),
+    ("^DJI", "Dow"),
+    ("^VIX", "VIX"),
+    ("^TNX", "10Y Yield"),
+    ("BTC-USD", "Bitcoin"),
+)
+_pulse_cache: TTLCache = TTLCache(maxsize=1, ttl=60)
+
+
+@cached(cache=_pulse_cache, key=lambda: hashkey("pulse"))
+def fetch_market_pulse() -> list[dict]:
+    """Last price and day-over-day % change for the header ticker strip."""
+    symbols = tuple(s for s, _ in _PULSE_SYMBOLS)
+    prices = fetch_prices(symbols, period="5d")
+    out = []
+    for symbol, label in _PULSE_SYMBOLS:
+        if symbol not in prices.columns or len(prices[symbol]) < 2:
+            continue
+        series = prices[symbol].dropna()
+        last, prev = float(series.iloc[-1]), float(series.iloc[-2])
+        out.append(
+            {
+                "symbol": symbol,
+                "label": label,
+                "price": round(last, 2),
+                "change_pct": round((last / prev - 1) * 100, 2) if prev else 0.0,
+            }
+        )
+    return out
+
+
 # Ticker metadata changes rarely, so cache it far longer than prices.
 _meta_cache: TTLCache = TTLCache(maxsize=512, ttl=86400)
 

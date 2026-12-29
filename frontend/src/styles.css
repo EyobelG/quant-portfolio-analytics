@@ -19,7 +19,10 @@
 
 body {
   margin: 0;
-  background: var(--bg);
+  background-color: var(--bg);
+  background-image: radial-gradient(rgba(79, 124, 255, 0.16) 1px, transparent 1px);
+  background-size: 22px 22px;
+  background-attachment: fixed;
   color: var(--text);
 }
 
@@ -39,7 +42,6 @@ html {
   position: sticky;
   top: 0;
   z-index: 50;
-  height: var(--header-h);
   background: rgba(13, 17, 23, 0.82);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -49,11 +51,77 @@ html {
 .site-header-inner {
   max-width: 1400px;
   margin: 0 auto;
-  height: 100%;
+  height: var(--header-h);
   padding: 0 24px;
   display: flex;
   align-items: center;
   gap: 20px;
+}
+
+/* ---------- Market pulse ticker strip ---------- */
+
+.market-pulse {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 6px 24px;
+  border-top: 1px solid var(--border);
+  overflow-x: auto;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.market-pulse.flash {
+  animation: pulse-flash 0.6s ease;
+}
+
+@keyframes pulse-flash {
+  0% {
+    background: rgba(79, 124, 255, 0.12);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+.pulse-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.pulse-label {
+  color: var(--muted);
+}
+
+.pulse-price {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.pulse-change {
+  font-weight: 600;
+}
+
+.pulse-change.good {
+  color: var(--good);
+}
+
+.pulse-change.bad {
+  color: var(--bad);
+}
+
+.pulse-updated {
+  margin-left: auto;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.macro-section {
+  margin-bottom: 24px;
 }
 
 .brand {
@@ -247,8 +315,9 @@ html {
 
 .hero h1 {
   margin: 0 0 8px;
-  font-size: 34px;
-  letter-spacing: -0.025em;
+  font-family: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+  font-size: 38px;
+  letter-spacing: -0.03em;
   font-weight: 700;
 }
 

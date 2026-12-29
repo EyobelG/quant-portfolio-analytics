@@ -12,6 +12,7 @@ import FrontierChart from "./components/FrontierChart";
 import Header from "./components/Header";
 import InferencePanel from "./components/InferencePanel";
 import Logo from "./components/Logo";
+import MacroPanel from "./components/MacroPanel";
 import MetricsGrid from "./components/MetricsGrid";
 import PortfolioBuilder from "./components/PortfolioBuilder";
 import RegimeCorrelationPanel from "./components/RegimeCorrelationPanel";
@@ -137,7 +138,7 @@ export default function App() {
 
   return (
     <>
-      <Header hasResults={!!result} />
+      <Header hasResults={!!result} apiBase={API_BASE} />
       <div className="app" id="top">
         <section className="hero">
           <h1>
@@ -147,6 +148,10 @@ export default function App() {
             Risk metrics, mean-variance optimization, and backtesting on live market data.
           </p>
         </section>
+
+        <div id="macro" className="macro-section">
+          <MacroPanel apiBase={API_BASE} />
+        </div>
 
       <main className="layout">
         <aside className="sidebar">
