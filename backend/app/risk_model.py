@@ -80,6 +80,47 @@ def ledoit_wolf_shrinkage(returns: pd.DataFrame, frequency: int = 252) -> dict:
     }
 
 
+def bayes_stein_mean(returns: pd.DataFrame, frequency: int = 252) -> dict:
+    """Jorion's (1986) Bayes-Stein shrinkage of the sample mean toward the
+    global-minimum-variance return.
+
+    The sample mean is the noisiest input to mean-variance optimization --
+    estimating it from a few years of daily data carries enormous standard
+    error, and the optimizer treats that noise as signal. This shrinks each
+    asset's historical mean toward a single number, the expected return of
+    the global minimum-variance portfolio, by an amount the data itself
+    determines: more shrinkage when the sample means disagree wildly with
+    what the covariance structure alone would imply, almost none when the
+    sample is long enough that the mean is already trustworthy.
+
+    References
+    ----------
+    Jorion (1986), "Bayes-Stein Estimation for Portfolio Analysis",
+        Journal of Financial and Quantitative Analysis 21(3).
+    """
+    X = np.asarray(returns, dtype=float)
+    n, p = X.shape
+    mu = X.mean(axis=0)
+    S = returns.cov().to_numpy()
+
+    ones = np.ones(p)
+    S_inv = np.linalg.pinv(S)
+    mu_gmv = float((ones @ S_inv @ mu) / (ones @ S_inv @ ones))
+    mu_dev = mu - mu_gmv * ones
+
+    phi = (p + 2) / ((p + 2) + n * float(mu_dev @ S_inv @ mu_dev))
+    phi = min(max(phi, 0.0), 1.0)
+
+    shrunk_mu = phi * mu_gmv * ones + (1 - phi) * mu
+
+    return {
+        "shrinkage_intensity": phi,
+        "grand_mean_annualized": mu_gmv * frequency,
+        "shrunk_mean": pd.Series(shrunk_mu * frequency, index=returns.columns),
+        "sample_mean": pd.Series(mu * frequency, index=returns.columns),
+    }
+
+
 def marchenko_pastur_denoise(returns: pd.DataFrame, frequency: int = 252) -> dict:
     """Strip eigenvalues that are statistically indistinguishable from noise.
 

@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 from app.risk_model import (
+    bayes_stein_mean,
     effective_number_of_bets,
     equal_risk_contribution,
     ledoit_wolf_shrinkage,
@@ -62,6 +63,37 @@ class TestLedoitWolf:
         daily = ledoit_wolf_shrinkage(r, frequency=1)["covariance"].to_numpy()
         annual = ledoit_wolf_shrinkage(r, frequency=252)["covariance"].to_numpy()
         assert annual == pytest.approx(daily * 252, rel=1e-10)
+
+
+def _returns_with_distinct_means(n=200, p=5, seed=0):
+    """Returns with per-asset means that actually differ, so the sample mean
+    carries real signal the shrinkage intensity can be judged against."""
+    rng = np.random.default_rng(seed)
+    means = np.linspace(0.0002, 0.001, p)
+    corr = np.full((p, p), 0.3)
+    np.fill_diagonal(corr, 1.0)
+    L = np.linalg.cholesky(corr)
+    z = means + rng.normal(0, 0.01, (n, p)) @ L.T
+    return pd.DataFrame(z, columns=[f"A{i}" for i in range(p)])
+
+
+class TestBayesStein:
+    def test_intensity_is_a_valid_weight(self):
+        r = _correlated_returns()
+        assert 0.0 <= bayes_stein_mean(r)["shrinkage_intensity"] <= 1.0
+
+    def test_shrinks_harder_when_data_is_scarce(self):
+        scarce = bayes_stein_mean(_returns_with_distinct_means(n=40, p=5, seed=1))
+        plentiful = bayes_stein_mean(_returns_with_distinct_means(n=5000, p=5, seed=1))
+        assert scarce["shrinkage_intensity"] > plentiful["shrinkage_intensity"]
+
+    def test_shrunk_mean_lies_between_sample_and_grand_mean(self):
+        r = _correlated_returns(n=200, p=5, seed=3)
+        out = bayes_stein_mean(r)
+        grand = out["grand_mean_annualized"]
+        for asset in r.columns:
+            lo, hi = sorted([out["sample_mean"][asset], grand])
+            assert lo - 1e-9 <= out["shrunk_mean"][asset] <= hi + 1e-9
 
 
 class TestMarchenkoPastur:

@@ -78,6 +78,9 @@ class TestStructure:
         keys = {s["key"] for s in result["strategies"]}
         assert keys == set(STRATEGY_LABELS) - {"market_equilibrium"}
 
+    def test_bayes_stein_is_a_candidate(self, result):
+        assert "bayes_stein" in {s["key"] for s in result["strategies"]}
+
     def test_all_strategies_share_one_date_range(self, result):
         lengths = {len(s["growth"]) for s in result["strategies"]}
         assert len(lengths) == 1

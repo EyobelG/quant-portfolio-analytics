@@ -33,7 +33,7 @@ from pypfopt import EfficientFrontier, expected_returns, risk_models
 from pypfopt.hierarchical_portfolio import HRPOpt
 
 from app.regime_classifier import compute_features, fit_regimes
-from app.risk_model import equal_risk_contribution, ledoit_wolf_shrinkage
+from app.risk_model import bayes_stein_mean, equal_risk_contribution, ledoit_wolf_shrinkage
 
 # Minimum out-of-sample days before the comparison means anything. Below roughly
 # one trading year the Sharpe standard error swamps any difference between
@@ -56,6 +56,23 @@ def _max_sharpe_weights(train: pd.DataFrame, periods: int, shrink: bool) -> np.n
     except Exception:
         # No allocation beats the risk-free rate over this window; minimum
         # volatility is always solvable and is the natural stand-in.
+        ef = EfficientFrontier(mu, S)
+        ef.min_volatility()
+    return np.array([ef.clean_weights()[c] for c in train.columns], dtype=float)
+
+
+def _bayes_stein_weights(train: pd.DataFrame, periods: int) -> np.ndarray:
+    """Max-Sharpe weights using the Bayes-Stein-shrunk mean instead of the raw
+    historical mean, on the same Ledoit-Wolf-shrunk covariance as
+    `max_sharpe_shrunk` -- isolating how much of the optimizer's out-of-sample
+    failure comes from the mean vector versus the covariance matrix."""
+    S = ledoit_wolf_shrinkage(train, frequency=periods)["covariance"]
+    mu = bayes_stein_mean(train, frequency=periods)["shrunk_mean"]
+
+    ef = EfficientFrontier(mu, S)
+    try:
+        ef.max_sharpe(risk_free_rate=0.0)
+    except Exception:
         ef = EfficientFrontier(mu, S)
         ef.min_volatility()
     return np.array([ef.clean_weights()[c] for c in train.columns], dtype=float)
@@ -91,6 +108,7 @@ _STRATEGIES = {
     "risk_parity": lambda tr, p: _risk_parity_weights(tr, p),
     "hrp": lambda tr, p: _hrp_weights(tr),
     "equal_weight": lambda tr, p: np.full(tr.shape[1], 1.0 / tr.shape[1]),
+    "bayes_stein": lambda tr, p: _bayes_stein_weights(tr, p),
 }
 
 # Snapshot of every non-ML candidate, captured before `regime_ml` is added
@@ -160,6 +178,7 @@ STRATEGY_LABELS = {
     "risk_parity": "Risk Parity (ERC)",
     "hrp": "Hierarchical Risk Parity",
     "equal_weight": "Equal Weight (1/N)",
+    "bayes_stein": "Max Sharpe (Bayes-Stein)",
     "market_equilibrium": "Market Equilibrium (BL prior)",
     "buy_and_hold": "Your Portfolio (buy & hold)",
     "regime_ml": "ML Regime Classifier",
