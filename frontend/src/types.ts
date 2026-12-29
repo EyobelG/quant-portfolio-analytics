@@ -214,6 +214,19 @@ export type RegimeCovariance = Degradable<{
   max_correlation_shift: number;
 }>;
 
+export type CvarBlock = Degradable<{
+  tickers: string[];
+  weights: number[];
+  cvar: number;
+  var: number;
+  alpha: number;
+  n_tail_observations: number;
+  percent_contributions: number[];
+  min_cvar_weights: number[];
+  min_cvar_expected_return: number;
+  min_cvar_value: number;
+}>;
+
 export interface Garch {
   omega: number;
   alpha: number;
@@ -352,6 +365,7 @@ export interface AdvancedResponse {
   inference: Inference;
   risk_structure: RiskStructure;
   regime_covariance: RegimeCovariance;
+  cvar: CvarBlock;
   volatility: VolatilityBlock;
   regimes: Regimes;
   walk_forward: WalkForward;

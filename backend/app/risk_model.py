@@ -283,6 +283,86 @@ def risk_contributions(weights: np.ndarray, cov: np.ndarray) -> dict:
     }
 
 
+def cvar_contributions(returns: pd.DataFrame, weights: np.ndarray, alpha: float = 0.05) -> dict:
+    """Euler decomposition of portfolio CVaR (Expected Shortfall) by asset.
+
+    Volatility contribution and tail-risk contribution are different
+    questions. A holding can carry an ordinary share of day-to-day variance
+    while still being the asset that is disproportionately present on the
+    worst days -- the days a Euler decomposition of CVaR, not volatility,
+    is built to surface. Historical (non-parametric) CVaR is used rather
+    than a parametric assumption, so the tail shape is whatever the sample
+    actually shows, fat or not.
+
+    References
+    ----------
+    Rockafellar & Uryasev (2000), "Optimization of Conditional Value-at-
+        Risk", Journal of Risk 2(3).
+    Scaillet (2004), "Nonparametric Estimation and Sensitivity Analysis of
+        Expected Shortfall", Mathematical Finance 14(1) -- the component
+        decomposition used here: each asset's CVaR contribution is its
+        average return in exactly the scenarios where the portfolio's loss
+        exceeds its own VaR, weighted by that asset's position weight.
+    """
+    w = np.asarray(weights, dtype=float).ravel()
+    R = returns.to_numpy(dtype=float)
+    port_ret = R @ w
+
+    n = port_ret.size
+    var_cutoff = np.quantile(port_ret, alpha)
+    tail_mask = port_ret <= var_cutoff
+    n_tail = int(tail_mask.sum())
+    if n_tail < 5:
+        raise ValueError(f"Not enough tail observations at alpha={alpha} to estimate CVaR (got {n_tail})")
+
+    cvar = float(-port_ret[tail_mask].mean())
+
+    # Sums to -cvar by linearity of the dot product, so percent_contributions
+    # (divided by -cvar) sums to exactly 1.0.
+    asset_tail_means = R[tail_mask].mean(axis=0)
+    component_contributions = w * asset_tail_means
+    percent_contributions = -component_contributions / cvar if cvar > 0 else np.zeros_like(w)
+
+    return {
+        "cvar": cvar,
+        "var": float(-var_cutoff),
+        "alpha": alpha,
+        "n_tail_observations": n_tail,
+        "n_observations": n,
+        "component_contributions": [float(v) for v in component_contributions],
+        "percent_contributions": [float(v) for v in percent_contributions],
+    }
+
+
+def min_cvar_portfolio(prices: pd.DataFrame, periods_per_year: int = 252, alpha: float = 0.05) -> dict:
+    """Minimum-CVaR portfolio via the Rockafellar-Uryasev linear program.
+
+    Unlike mean-variance optimization, this needs no covariance matrix and
+    no normality assumption -- PyPortfolioOpt's EfficientCVaR solves the
+    Rockafellar-Uryasev formulation directly on the historical return
+    scenarios, so a fat-tailed or skewed return distribution shapes the
+    optimal weights instead of being averaged away.
+    """
+    from pypfopt import expected_returns
+    from pypfopt.efficient_frontier import EfficientCVaR
+
+    hist_returns = prices.pct_change().dropna()
+    mu = expected_returns.mean_historical_return(prices, frequency=periods_per_year)
+    beta = 1.0 - alpha
+
+    ec = EfficientCVaR(mu, hist_returns, beta=beta)
+    ec.min_cvar()
+    weights = ec.clean_weights()
+    ret, cvar_value = ec.portfolio_performance()
+
+    return {
+        "weights": dict(weights),
+        "expected_return": float(ret),
+        "cvar": float(cvar_value),
+        "alpha": alpha,
+    }
+
+
 def effective_number_of_bets(weights: np.ndarray, cov: np.ndarray) -> dict:
     """Meucci's diversification measure in principal-component space.
 
