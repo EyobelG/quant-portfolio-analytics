@@ -224,6 +224,9 @@ def run_advanced(
         "risk_structure": _block(
             "risk_structure", lambda: risk_structure_block(returns, weights, periods)
         ),
+        "regime_covariance": _block(
+            "regime_covariance", lambda: risk_model.regime_blended_covariance(returns, periods)
+        ),
         "volatility": _block("volatility", lambda: volatility_block(port_ret, periods)),
         # A groupby and a few corr() calls — milliseconds, so it rides along
         # here rather than costing the frontend another round trip.

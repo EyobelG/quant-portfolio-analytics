@@ -85,3 +85,13 @@ class TestFitRegimes:
         result = fit_regimes(features, n_regimes=3)
         assert result["level_names"] == ["Calm", "Elevated", "Stressed"]
         assert set(result["labels"].unique()) <= {0, 1, 2}
+
+    def test_posterior_is_a_probability_matrix(self):
+        panel = _panel(n=300, seed=6)
+        features = compute_features(panel, window=21)
+        result = fit_regimes(features, n_regimes=3)
+        posterior = result["posterior"]
+        assert list(posterior.columns) == result["level_names"]
+        assert posterior.index.equals(features.index)
+        assert np.allclose(posterior.sum(axis=1), 1.0)
+        assert np.allclose(posterior.max(axis=1).to_numpy(), result["confidence"].to_numpy())

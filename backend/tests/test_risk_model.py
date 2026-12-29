@@ -14,6 +14,7 @@ from app.risk_model import (
     equal_risk_contribution,
     ledoit_wolf_shrinkage,
     marchenko_pastur_denoise,
+    regime_blended_covariance,
     risk_contributions,
 )
 
@@ -210,6 +211,57 @@ class TestEffectiveBets:
             S = r.cov().to_numpy()
             w = rng.dirichlet(np.ones(7))
             assert 1.0 <= effective_number_of_bets(w, S)["effective_bets"] <= 7.0 + 1e-9
+
+
+def _calm_then_stressed_returns(n_calm=300, n_stressed=150, p=4, seed=0):
+    """Concatenate a calm block with a much more volatile block, stressed last.
+
+    Gives the GMM a clear volatility (and correlation) signature to split on,
+    with the most recent days unambiguously the stressed regime.
+    """
+    rng = np.random.default_rng(seed)
+    corr_calm = np.full((p, p), 0.2)
+    np.fill_diagonal(corr_calm, 1.0)
+    corr_stressed = np.full((p, p), 0.7)
+    np.fill_diagonal(corr_stressed, 1.0)
+
+    calm = rng.normal(0.0003, 0.005, (n_calm, p)) @ np.linalg.cholesky(corr_calm).T
+    stressed = rng.normal(-0.001, 0.03, (n_stressed, p)) @ np.linalg.cholesky(corr_stressed).T
+    values = np.concatenate([calm, stressed], axis=0)
+    index = pd.bdate_range("2020-01-01", periods=n_calm + n_stressed)
+    return pd.DataFrame(values, columns=[f"A{i}" for i in range(p)], index=index), stressed
+
+
+class TestRegimeBlendedCovariance:
+    def test_blended_covariance_is_valid(self):
+        returns, _ = _calm_then_stressed_returns()
+        out = regime_blended_covariance(returns)
+        cov = pd.DataFrame(out["blended_covariance"]).to_numpy()
+        assert np.allclose(cov, cov.T)
+        assert np.all(np.linalg.eigvalsh(cov) > -1e-8)
+
+    def test_current_regime_probabilities_sum_to_one(self):
+        returns, _ = _calm_then_stressed_returns()
+        out = regime_blended_covariance(returns)
+        assert sum(out["current_regime_probabilities"].values()) == pytest.approx(1.0, abs=1e-6)
+
+    def test_blends_toward_the_most_recent_regime(self):
+        """The actual claim: blending should move the diagonal toward today's
+        regime's own variance, not just reproduce the flat whole-sample one."""
+        returns, stressed = _calm_then_stressed_returns()
+        out = regime_blended_covariance(returns)
+
+        ticker = returns.columns[0]
+        blended_var = out["blended_covariance"][ticker][ticker]
+        flat_var = out["flat_covariance"][ticker][ticker]
+        stressed_var = stressed[:, 0].var(ddof=1) * 252
+
+        assert abs(blended_var - stressed_var) < abs(flat_var - stressed_var)
+
+    def test_raises_with_too_little_data(self):
+        returns, _ = _calm_then_stressed_returns(n_calm=25, n_stressed=15)
+        with pytest.raises(ValueError):
+            regime_blended_covariance(returns)
 
 
 class TestEqualRiskContribution:

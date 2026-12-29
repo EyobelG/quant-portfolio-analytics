@@ -16,6 +16,7 @@ import MacroPanel from "./components/MacroPanel";
 import MetricsGrid from "./components/MetricsGrid";
 import PortfolioBuilder from "./components/PortfolioBuilder";
 import RegimeCorrelationPanel from "./components/RegimeCorrelationPanel";
+import RegimeCovariancePanel from "./components/RegimeCovariancePanel";
 import RegimeMLPanel from "./components/RegimeMLPanel";
 import ReportCover from "./components/ReportCover";
 import RiskStructurePanel from "./components/RiskStructurePanel";
@@ -275,6 +276,9 @@ export default function App() {
                   </div>
                   <div id="riskstructure">
                     <RiskStructurePanel rs={advanced.risk_structure} />
+                  </div>
+                  <div id="regimecov">
+                    <RegimeCovariancePanel rc={advanced.regime_covariance} />
                   </div>
                   <div id="regimes">
                     <RegimeCorrelationPanel reg={advanced.regimes} />

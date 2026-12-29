@@ -117,4 +117,5 @@ def fit_regimes(features: pd.DataFrame, n_regimes: int = 3, seed: int = 7) -> di
         "level_names": level_names,
         "converged": bool(gmm.converged_),
         "confidence": pd.Series(posterior.max(axis=1), index=features.index),
+        "posterior": pd.DataFrame(posterior, index=features.index, columns=level_names),
     }
