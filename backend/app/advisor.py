@@ -31,7 +31,8 @@ def _advisor_base_url() -> str:
 @router.post("/session")
 async def create_session(req: AdvisorSessionRequest):
     url = f"{_advisor_base_url()}/api/apps/{APP_NAME}/users/{req.user_id}/sessions"
-    async with httpx.AsyncClient(timeout=30) as client:
+    # Render's free tier can take 50s+ to wake a spun-down instance.
+    async with httpx.AsyncClient(timeout=90) as client:
         try:
             resp = await client.post(url, json={})
         except httpx.HTTPError as e:
