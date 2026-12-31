@@ -317,16 +317,9 @@ export default function App() {
           <div className="footer-credit">
             <Logo size={26} />
             <div>
-              <div className="footer-name">
-                Built by <strong>Eyobel Gebre</strong>
-              </div>
               <div className="footer-links">
                 <a href="https://github.com/EyobelG/quant-portfolio-analytics" target="_blank" rel="noreferrer noopener">
-                  GitHub
-                </a>
-                <span className="dot">·</span>
-                <a href="https://www.linkedin.com/in/eyobelgebre/" target="_blank" rel="noreferrer noopener">
-                  LinkedIn
+                  Source
                 </a>
               </div>
             </div>
