@@ -316,13 +316,6 @@ export default function App() {
         <footer className="app-footer">
           <div className="footer-credit">
             <Logo size={26} />
-            <div>
-              <div className="footer-links">
-                <a href="https://github.com/EyobelG/quant-portfolio-analytics" target="_blank" rel="noreferrer noopener">
-                  Source
-                </a>
-              </div>
-            </div>
           </div>
           <p className="footer-disclaimer">
             Data via Yahoo Finance. Educational use only — not investment advice.
